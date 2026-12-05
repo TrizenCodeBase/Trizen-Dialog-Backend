@@ -9,7 +9,9 @@ export class MetaApiError extends AppError {
     httpStatus: number,
     details?: Record<string, unknown>,
   ) {
-    super(message, errorCode, httpStatus >= 500 ? 502 : httpStatus, details);
+    const appStatusCode =
+      httpStatus === 401 || httpStatus === 403 || httpStatus >= 500 ? 502 : httpStatus;
+    super(message, errorCode, appStatusCode, details);
     this.httpStatus = httpStatus;
   }
 }

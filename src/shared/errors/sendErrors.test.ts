@@ -14,6 +14,13 @@ describe('isRetryableSendError', () => {
   });
 });
 
+describe('MetaApiError', () => {
+  it('does not expose Meta authorization failures as app-session 401/403 responses', () => {
+    assert.equal(new MetaApiError('expired token', 'META_GRAPH_API_ERROR', 401).statusCode, 502);
+    assert.equal(new MetaApiError('access denied', 'META_GRAPH_API_ERROR', 403).statusCode, 502);
+  });
+});
+
 describe('isNonRetryableMetaDeliveryErrorCode', () => {
   it('marks 131049 marketing ecosystem failures as non-retryable', () => {
     assert.equal(isNonRetryableMetaDeliveryErrorCode('131049'), true);
