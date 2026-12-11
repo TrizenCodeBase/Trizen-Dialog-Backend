@@ -15,12 +15,11 @@ let bucketEnsured = false;
 
 export function isTemplateMediaStorageConfigured(): boolean {
   const env = validateEnv();
-  return Boolean(
-    env.MINIO_ENDPOINT &&
-      env.MINIO_ACCESS_KEY &&
-      env.MINIO_SECRET_KEY &&
-      env.MINIO_BUCKET,
-  );
+  const endpoint = env.MINIO_ENDPOINT || env.MINIO_CSV_ENDPOINT;
+  const accessKey = env.MINIO_ACCESS_KEY || env.MINIO_CSV_ACCESS_KEY;
+  const secretKey = env.MINIO_SECRET_KEY || env.MINIO_CSV_SECRET_KEY;
+  const bucket = env.MINIO_BUCKET || env.MINIO_CSV_BUCKET;
+  return Boolean(endpoint && accessKey && secretKey && bucket);
 }
 
 function getS3Client(): S3Client {
@@ -31,11 +30,11 @@ function getS3Client(): S3Client {
   if (!s3Client) {
     const env = validateEnv();
     s3Client = new S3Client({
-      endpoint: env.MINIO_ENDPOINT,
-      region: env.MINIO_REGION ?? 'us-east-1',
+      endpoint: env.MINIO_ENDPOINT || env.MINIO_CSV_ENDPOINT,
+      region: env.MINIO_REGION || env.MINIO_CSV_REGION || 'us-east-1',
       credentials: {
-        accessKeyId: env.MINIO_ACCESS_KEY!,
-        secretAccessKey: env.MINIO_SECRET_KEY!,
+        accessKeyId: env.MINIO_ACCESS_KEY || env.MINIO_CSV_ACCESS_KEY!,
+        secretAccessKey: env.MINIO_SECRET_KEY || env.MINIO_CSV_SECRET_KEY!,
       },
       forcePathStyle: true,
     });

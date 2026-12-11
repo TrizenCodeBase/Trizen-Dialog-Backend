@@ -1,6 +1,6 @@
 import { CampaignRecipientStatus, CampaignStatus, MessageStatus, Prisma } from '@prisma/client';
 import { getPrismaClient } from '../../infrastructure/prisma/client';
-import { InternalServerError, NotFoundError } from '../../shared/errors/AppError';
+import { InternalServerError, NotFoundError, ValidationError } from '../../shared/errors/AppError';
 import type {
   CampaignDto,
   CampaignRecipientDto,
@@ -58,7 +58,7 @@ function toDto(
     duplicateCount: number;
     createdAt: Date;
     completedAt: Date | null;
-    recipients?: { phone: string; status: CampaignRecipientStatus; messageId: string | null; error: string | null }[];
+    recipients?: { phone: string; variables: Prisma.JsonValue | null; status: CampaignRecipientStatus; messageId: string | null; error: string | null }[];
   },
   includeRecipients: boolean,
 ): CampaignDto {
@@ -69,7 +69,7 @@ function toDto(
     language: row.language,
     phoneNumberId: row.phoneNumberId,
     variables: variablesFromJson(row.variables),
-    status: row.status === 'COMPLETED' ? 'completed' : 'sending',
+    status: row.status === 'COMPLETED' ? 'completed' : row.status === 'STOPPED' ? 'stopped' : 'sending',
     recipientCount: row.recipientCount,
     queuedCount: row.queuedCount,
     sentCount: row.sentCount ?? 0,
@@ -81,6 +81,7 @@ function toDto(
       ? {
           recipients: row.recipients.map((item) => ({
             phone: item.phone,
+            variables: variablesFromJson(item.variables) ?? undefined,
             status: toRecipientUi(item.status),
             messageId: item.messageId ?? undefined,
             error: item.error ?? undefined,
@@ -113,7 +114,11 @@ async function refreshCounts(campaignId: string) {
     if (row.status === 'DUPLICATE') counts.duplicateCount += 1;
     if (row.status === 'PENDING' || row.status === 'SENDING') counts.pending += 1;
   }
-  const completed = counts.pending === 0 && counts.recipientCount > 0;
+  const existingCampaign = await db.campaign.findUnique({
+    where: { id: campaignId },
+    select: { status: true },
+  });
+  const completed = existingCampaign?.status !== 'STOPPED' && counts.pending === 0 && counts.recipientCount > 0;
   return db.campaign.update({
     where: { id: campaignId },
     data: {
@@ -122,7 +127,7 @@ async function refreshCounts(campaignId: string) {
       sentCount: counts.sentCount,
       failedCount: counts.failedCount,
       duplicateCount: counts.duplicateCount,
-      status: completed ? 'COMPLETED' : 'SENDING',
+      status: existingCampaign?.status === 'STOPPED' ? 'STOPPED' : completed ? 'COMPLETED' : 'SENDING',
       completedAt: completed ? new Date() : null,
     },
     include: { recipients: { orderBy: { phone: 'asc' } } },
@@ -271,8 +276,45 @@ export async function createCampaign(
   createdById: string | undefined,
   input: CreateCampaignInput,
 ): Promise<CampaignDto> {
-  const uniquePhones = [...new Set(input.recipients)];
-  const row = await prisma().campaign.create({
+  const db = prisma();
+  const groupIds = [...new Set(input.groupIds ?? [])];
+  const groups = groupIds.length
+    ? await db.contactGroup.findMany({
+        where: { id: { in: groupIds }, organizationId },
+        include: { contacts: true },
+      })
+    : [];
+  if (groups.length !== groupIds.length) {
+    throw new ValidationError('One or more contact groups are unavailable', {
+      errorCode: 'CONTACT_GROUP_NOT_FOUND',
+    });
+  }
+
+  const recipientVariables = new Map<string, Record<string, string>>();
+  for (const group of groups) {
+    for (const contact of group.contacts) {
+      if (recipientVariables.has(contact.phone)) continue;
+      const variables = contact.variables && typeof contact.variables === 'object' && !Array.isArray(contact.variables)
+        ? Object.fromEntries(Object.entries(contact.variables).filter(([, value]) => typeof value === 'string')) as Record<string, string>
+        : {};
+      recipientVariables.set(contact.phone, variables);
+    }
+  }
+  for (const phone of input.recipients ?? []) {
+    if (!recipientVariables.has(phone)) {
+      recipientVariables.set(phone, input.variables ?? {});
+    }
+  }
+
+  const uniqueRecipients = [...recipientVariables.entries()].map(([phone, variables]) => ({ phone, variables }));
+  if (uniqueRecipients.length === 0) {
+    throw new ValidationError('At least one recipient is required');
+  }
+  if (uniqueRecipients.length > 200) {
+    throw new ValidationError('Limit is 200 recipients per campaign');
+  }
+
+  const row = await db.campaign.create({
     data: {
       organizationId,
       createdById,
@@ -281,11 +323,44 @@ export async function createCampaign(
       language: input.language,
       phoneNumberId: input.phoneNumberId,
       variables: (input.variables ?? undefined) as Prisma.InputJsonValue | undefined,
-      recipientCount: uniquePhones.length,
+      recipientCount: uniqueRecipients.length,
       recipients: {
-        create: uniquePhones.map((phone) => ({ phone })),
+        create: uniqueRecipients.map(({ phone, variables }) => ({
+          phone,
+          variables: Object.keys(variables).length ? variables as Prisma.InputJsonValue : undefined,
+        })),
       },
+      ...(groupIds.length ? { groups: { create: groupIds.map((groupId) => ({ groupId })) } } : {}),
     },
+    include: { recipients: { orderBy: { phone: 'asc' } } },
+  });
+  return toDto(row, true);
+}
+
+export async function stopCampaign(
+  organizationId: string,
+  campaignId: string,
+): Promise<CampaignDto> {
+  const db = prisma();
+  const existing = await db.campaign.findFirst({
+    where: { id: campaignId, organizationId },
+    select: { id: true },
+  });
+  if (!existing) {
+    throw new NotFoundError('Campaign not found', 'CAMPAIGN_NOT_FOUND');
+  }
+
+  await db.campaignRecipient.updateMany({
+    where: {
+      campaignId,
+      status: { in: ['PENDING', 'SENDING'] },
+    },
+    data: { status: 'CANCELLED', error: 'Stopped by admin' },
+  });
+
+  const row = await db.campaign.update({
+    where: { id: campaignId },
+    data: { status: 'STOPPED', completedAt: new Date() },
     include: { recipients: { orderBy: { phone: 'asc' } } },
   });
   return toDto(row, true);

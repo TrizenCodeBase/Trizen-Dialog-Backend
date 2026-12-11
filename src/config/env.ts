@@ -60,6 +60,11 @@ const envSchema = z.object({
   /** Public base URL for browser access, e.g. https://dialog-minio-api.backend.extrahand.in/template-media */
   MINIO_PUBLIC_BASE_URL: z.string().url().optional(),
   MINIO_REGION: z.string().min(1).default('us-east-1'),
+  MINIO_CSV_ENDPOINT: z.string().url().optional(),
+  MINIO_CSV_ACCESS_KEY: z.string().min(1).optional(),
+  MINIO_CSV_SECRET_KEY: z.string().min(1).optional(),
+  MINIO_CSV_BUCKET: z.string().min(1).optional(),
+  MINIO_CSV_REGION: z.string().min(1).optional(),
 
   WHATSAPP_SEND_RATE_LIMIT_MAX: z.coerce.number().int().min(1).default(80),
   WHATSAPP_SEND_RATE_LIMIT_WINDOW_MS: z.coerce.number().int().min(100).default(1000),

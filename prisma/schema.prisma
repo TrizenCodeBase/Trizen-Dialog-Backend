@@ -32,6 +32,7 @@ model Organization {
   outboundWebhookConfig  OutboundWebhookConfig?
   conversations          Conversation[]
   campaigns              Campaign[]
+  contactGroups          ContactGroup[]
   callContacts           CallContact[]
   callRecords            CallRecord[]
   callNotifications      CallNotification[]
@@ -73,6 +74,7 @@ model User {
   createdOutboundWebhooks  OutboundWebhookConfig[] @relation("OutboundWebhookCreatedBy")
   updatedOutboundWebhooks  OutboundWebhookConfig[] @relation("OutboundWebhookUpdatedBy")
   createdOrganizations     Organization[]          @relation("OrganizationCreatedBy")
+  uploadedContactGroups    ContactGroup[]          @relation("ContactGroupUploadedBy")
 
   @@index([isActive])
   @@index([isPlatformAdmin])
@@ -482,6 +484,7 @@ model Message {
 enum CampaignStatus {
   SENDING
   COMPLETED
+  STOPPED
 }
 
 enum CampaignRecipientStatus {
@@ -493,6 +496,7 @@ enum CampaignRecipientStatus {
   READ
   FAILED
   DUPLICATE
+  CANCELLED
 }
 
 model Campaign {
@@ -516,6 +520,7 @@ model Campaign {
 
   organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   recipients   CampaignRecipient[]
+  groups       CampaignContactGroup[]
 
   @@index([organizationId, createdAt(sort: Desc)])
 }
@@ -524,6 +529,7 @@ model CampaignRecipient {
   id         String                   @id @default(uuid())
   campaignId String
   phone      String
+  variables  Json?
   status     CampaignRecipientStatus  @default(PENDING)
   messageId  String?
   error      String?
@@ -534,6 +540,53 @@ model CampaignRecipient {
 
   @@unique([campaignId, phone])
   @@index([campaignId, status])
+}
+
+model ContactGroup {
+  id             String   @id @default(uuid())
+  organizationId String
+  uploadedById   String
+  name           String
+  originalFilename String
+  bucket         String
+  objectKey      String
+  contactCount   Int      @default(0)
+  invalidCount   Int      @default(0)
+  createdAt      DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  uploadedBy   User         @relation("ContactGroupUploadedBy", fields: [uploadedById], references: [id], onDelete: Restrict)
+  contacts     ContactGroupContact[]
+  campaigns    CampaignContactGroup[]
+
+  @@index([organizationId, createdAt(sort: Desc)])
+  @@index([uploadedById])
+}
+
+model ContactGroupContact {
+  id        String   @id @default(uuid())
+  groupId   String
+  phone     String
+  name      String?
+  variables Json?
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+
+  group ContactGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, phone])
+  @@index([groupId])
+}
+
+model CampaignContactGroup {
+  campaignId String
+  groupId    String
+
+  campaign Campaign     @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  group    ContactGroup @relation(fields: [groupId], references: [id], onDelete: Restrict)
+
+  @@id([campaignId, groupId])
+  @@index([groupId])
 }
 
 model Conversation {

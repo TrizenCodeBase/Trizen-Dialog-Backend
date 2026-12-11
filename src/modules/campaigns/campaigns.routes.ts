@@ -13,6 +13,7 @@ import {
   getCampaignHandler,
   listCampaignsHandler,
   updateCampaignRecipientHandler,
+  stopCampaignHandler,
 } from './campaigns.handlers';
 
 export function createCampaignsRouter(): Router {
@@ -27,6 +28,7 @@ export function createCampaignsRouter(): Router {
     asyncHandler(createCampaignHandler),
   );
   router.get('/:id', asyncHandler(getCampaignHandler));
+  router.patch('/:id/stop', requireMessagesWrite, asyncHandler(stopCampaignHandler));
   router.patch(
     '/:id/recipients',
     requireMessagesWrite,

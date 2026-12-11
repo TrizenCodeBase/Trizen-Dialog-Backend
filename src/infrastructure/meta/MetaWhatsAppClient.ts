@@ -1,6 +1,7 @@
 import { validateEnv } from '../../config/env';
 import { MetaApiError } from '../../shared/errors/sendErrors';
 import logger from '../logging/logger';
+import { ExternalServiceError } from '../../shared/errors/AppError';
 import type {
   MetaCreateMessageTemplateRequest,
   MetaCreateMessageTemplateResponse,
@@ -40,14 +41,30 @@ export class MetaWhatsAppClient {
   ): Promise<T> {
     const url = path.startsWith('http') ? path : `${this.baseUrl}${path}`;
     const method = init?.method ?? 'GET';
-    const response = await fetch(url, {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 30_000);
+    let response: Response;
+    try {
+      response = await fetch(url, {
       ...init,
+      signal: controller.signal,
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
         ...(init?.headers ?? {}),
       },
-    });
+      });
+    } catch (error) {
+      if (controller.signal.aborted) {
+        throw new ExternalServiceError(
+          'Meta Graph API request timed out after 30 seconds',
+          'META_GRAPH_API_TIMEOUT',
+        );
+      }
+      throw error;
+    } finally {
+      clearTimeout(timeout);
+    }
 
     const text = await response.text();
     const body = (text ? (JSON.parse(text) as T & MetaGraphErrorBody) : ({} as T & MetaGraphErrorBody));

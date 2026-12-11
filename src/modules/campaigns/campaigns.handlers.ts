@@ -11,6 +11,7 @@ import {
   getCampaign,
   listCampaigns,
   updateCampaignRecipient,
+  stopCampaign,
 } from './campaigns.service';
 
 function requireJwt(req: Request): { organizationId: string; userId: string } {
@@ -44,6 +45,12 @@ export async function createCampaignHandler(req: Request, res: Response): Promis
   const body = getValidated<CreateCampaignInput>(req, 'body');
   const campaign = await createCampaign(organizationId, userId, body);
   AppResponse.created(res, 'Campaign created', campaign);
+}
+
+export async function stopCampaignHandler(req: Request, res: Response): Promise<void> {
+  const { organizationId } = requireJwt(req);
+  const campaign = await stopCampaign(organizationId, req.params.id);
+  AppResponse.updated(res, 'Campaign stopped', campaign);
 }
 
 export async function updateCampaignRecipientHandler(req: Request, res: Response): Promise<void> {

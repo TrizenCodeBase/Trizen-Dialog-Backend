@@ -14,6 +14,7 @@ import { createMediaRouter } from '../../modules/media';
 import { createPlatformAdminRouter } from '../../modules/platformAdmin';
 import { createConversationsRouter } from '../../modules/conversations';
 import { createCampaignsRouter } from '../../modules/campaigns';
+import { createContactGroupsRouter } from '../../modules/contactGroups';
 import { createCallsRouter } from '../../modules/calling';
 import { createVirtualNumbersRouter, createVoiceApiRouter } from '../../modules/voice';
 import { createTelephonyWebhookRouter } from '../../modules/voice/telephony.webhook';
@@ -32,6 +33,7 @@ export function createV1Router(): Router {
   router.use('/messages', createMessagesRouter());
   router.use('/conversations', createConversationsRouter());
   router.use('/campaigns', createCampaignsRouter());
+  router.use('/contact-groups', createContactGroupsRouter());
   router.use('/calls', createCallsRouter());
   router.use('/virtual-numbers', createVirtualNumbersRouter());
   router.use('/voice', createVoiceApiRouter());
