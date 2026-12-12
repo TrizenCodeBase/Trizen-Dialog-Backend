@@ -1,5 +1,7 @@
+import { Prisma } from '@prisma/client';
 import { getPrismaClient } from '../../infrastructure/prisma/client';
-import { InternalServerError } from '../../shared/errors/AppError';
+import { ConflictError, InternalServerError } from '../../shared/errors/AppError';
+import type { UpdateProfileInput } from './auth.schemas';
 
 export type UserWithMembershipDto = {
   id: string;
@@ -135,4 +137,33 @@ export async function updateUserLastLogin(userId: string): Promise<void> {
     where: { id: userId },
     data: { lastLoginAt: new Date() },
   });
+}
+
+export async function updateUserProfile(
+  userId: string,
+  input: UpdateProfileInput,
+): Promise<void> {
+  const prisma = getPrismaClient();
+  if (!prisma) {
+    throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
+  }
+
+  try {
+    await prisma.user.update({
+      where: { id: userId },
+      data: {
+        email: input.email,
+        firstName: input.firstName,
+        lastName: input.lastName,
+      },
+    });
+  } catch (error) {
+    if (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    ) {
+      throw new ConflictError('An account with this email already exists', 'EMAIL_ALREADY_IN_USE');
+    }
+    throw error;
+  }
 }

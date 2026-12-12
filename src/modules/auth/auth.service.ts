@@ -4,11 +4,17 @@ import {
   signAccessToken,
   type AccessTokenPayload,
 } from '../../infrastructure/auth/jwt';
-import type { AuthUserDto, LoginInput, LoginResultDto } from './auth.schemas';
+import type {
+  AuthUserDto,
+  LoginInput,
+  LoginResultDto,
+  UpdateProfileInput,
+} from './auth.schemas';
 import {
   findUserByEmailWithMembership,
   findUserByIdWithMembership,
   updateUserLastLogin,
+  updateUserProfile,
   type UserWithMembershipDto,
 } from './auth.repository';
 
@@ -63,4 +69,13 @@ export async function getMeFromTokenPayload(payload: AccessTokenPayload): Promis
   }
 
   return toAuthUserDto(user);
+}
+
+export async function updateMeFromTokenPayload(
+  payload: AccessTokenPayload,
+  input: UpdateProfileInput,
+): Promise<AuthUserDto> {
+  await getMeFromTokenPayload(payload);
+  await updateUserProfile(payload.sub, input);
+  return getMeFromTokenPayload(payload);
 }
