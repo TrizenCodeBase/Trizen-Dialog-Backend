@@ -1,5 +1,5 @@
 import bcrypt from 'bcryptjs';
-import { NotFoundError, UnauthorizedError } from '../../shared/errors/AppError';
+import { ConflictError, NotFoundError, UnauthorizedError } from '../../shared/errors/AppError';
 import { signPlatformAccessToken } from '../../infrastructure/auth/jwt';
 import {
   decryptField,
@@ -10,6 +10,8 @@ import { findWhatsAppAccountSecrets } from '../whatsapp/whatsapp.repository';
 import { softDeleteTemplatesForWhatsAppAccount } from '../templates/templates.repository';
 import {
   createOrganizationWithAdmin,
+  approveSignupRequestAndCreateOrganization,
+  getSignupRequestForApproval,
   findOrganizationDetailForPlatform,
   findPlatformAdminByEmail,
   findPlatformAdminById,
@@ -17,6 +19,7 @@ import {
   forceDeleteWhatsAppAccountForPlatform,
   generateUniqueOrganizationSlug,
   listOrganizationsForPlatform,
+  listPendingSignupRequests,
   listWhatsAppAccountsForPlatform,
   setOrganizationActiveStatus,
   touchPlatformAdminLastLogin,
@@ -26,8 +29,11 @@ import {
 import type {
   CreateOrganizationInput,
   CreateOrganizationResultDto,
+  ApproveSignupRequestInput,
+  ApproveSignupRequestResultDto,
   DeleteWhatsAppAccountResultDto,
   ListOrganizationsQuery,
+  ListSignupRequestsQuery,
   OrganizationDetailDto,
   OrganizationSummaryDto,
   PlatformAdminUserDto,
@@ -35,6 +41,7 @@ import type {
   PlatformLoginResultDto,
   PlatformWhatsAppAccountDetailDto,
   PlatformWhatsAppAccountDto,
+  SignupRequestDto,
   UpdateOrganizationInput,
   UpdateWhatsAppAccountNameInput,
 } from './platformAdmin.schemas';
@@ -109,6 +116,52 @@ export async function createOrganizationForPlatform(
       email: input.adminEmail.toLowerCase(),
       firstName: input.adminFirstName,
       lastName: input.adminLastName,
+    },
+  };
+}
+
+export async function getPendingSignupRequests(
+  query: ListSignupRequestsQuery,
+): Promise<{ items: SignupRequestDto[]; page: number; limit: number; total: number }> {
+  const result = await listPendingSignupRequests(query);
+  return { ...result, page: query.page, limit: query.limit };
+}
+
+export async function approveSignupRequest(
+  requestId: string,
+  approvedById: string,
+  input: ApproveSignupRequestInput,
+): Promise<ApproveSignupRequestResultDto> {
+  const signupRequest = await getSignupRequestForApproval(requestId);
+  if (!signupRequest) {
+    throw new NotFoundError('Signup request not found', 'SIGNUP_REQUEST_NOT_FOUND');
+  }
+  if (signupRequest.status !== 'PENDING') {
+    throw new ConflictError('Signup request has already been approved', 'SIGNUP_REQUEST_PROCESSED');
+  }
+
+  const slug = await generateUniqueOrganizationSlug(signupRequest.companyName);
+  const adminPasswordHash = await bcrypt.hash(input.adminPassword, 12);
+  const result = await approveSignupRequestAndCreateOrganization({
+    id: requestId,
+    createdById: approvedById,
+    slug,
+    adminPasswordHash,
+  });
+
+  const organization = await findOrganizationDetailForPlatform(result.organizationId);
+  if (!organization) {
+    throw new NotFoundError('Organization not found after approval', 'ORGANIZATION_NOT_FOUND');
+  }
+
+  const [firstName = signupRequest.fullName, ...lastNameParts] = signupRequest.fullName.split(/\s+/);
+  return {
+    organization,
+    adminUser: {
+      id: result.adminUserId,
+      email: signupRequest.email,
+      firstName,
+      lastName: lastNameParts.join(' '),
     },
   };
 }

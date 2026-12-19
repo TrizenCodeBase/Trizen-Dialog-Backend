@@ -3,6 +3,8 @@ import { AppResponse } from '../../shared/responses/AppResponse';
 import { getValidated } from '../../middleware/validate';
 import type {
   CreateOrganizationInput,
+  ApproveSignupRequestInput,
+  ListSignupRequestsQuery,
   ListOrganizationsQuery,
   PlatformLoginInput,
   UpdateOrganizationInput,
@@ -10,11 +12,13 @@ import type {
 } from './platformAdmin.schemas';
 import {
   createOrganizationForPlatform,
+  approveSignupRequest,
   deleteOrganizationWhatsAppAccount,
   getOrganizationDetail,
   getOrganizationWhatsAppAccountDetail,
   getPlatformAdminProfile,
   listOrganizations,
+  getPendingSignupRequests,
   listOrganizationWhatsAppAccounts,
   platformLogin,
   updateOrganizationDetails,
@@ -59,6 +63,26 @@ export async function listOrganizationsHandler(req: Request, res: Response): Pro
     total: result.total,
     totalPages: Math.max(1, Math.ceil(result.total / result.limit)),
   });
+}
+
+export async function listSignupRequestsHandler(req: Request, res: Response): Promise<void> {
+  requirePlatformAuthContext(req);
+  const query = getValidated<ListSignupRequestsQuery>(req, 'query');
+  const result = await getPendingSignupRequests(query);
+
+  AppResponse.paginated(res, 'Signup requests retrieved', result.items, {
+    page: result.page,
+    limit: result.limit,
+    total: result.total,
+    totalPages: Math.max(1, Math.ceil(result.total / result.limit)),
+  });
+}
+
+export async function approveSignupRequestHandler(req: Request, res: Response): Promise<void> {
+  const { userId } = requirePlatformAuthContext(req);
+  const body = getValidated<ApproveSignupRequestInput>(req, 'body');
+  const result = await approveSignupRequest(req.params.id, userId, body);
+  AppResponse.created(res, 'Signup request approved and client created', result);
 }
 
 export async function getOrganizationHandler(req: Request, res: Response): Promise<void> {

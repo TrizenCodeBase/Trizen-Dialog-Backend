@@ -72,6 +72,7 @@ export async function templateMediaAssetHandler(req: Request, res: Response): Pr
   res.setHeader('Content-Type', media.mimeType);
   res.setHeader('Content-Disposition', `inline; filename="${media.fileName.replace(/"/g, '')}"`);
   res.setHeader('Cache-Control', 'private, max-age=3600');
+  res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
   res.send(media.body);
 }
 

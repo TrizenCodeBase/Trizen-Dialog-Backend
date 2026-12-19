@@ -34,6 +34,32 @@ export class MetaWhatsAppClient {
     return `https://graph.facebook.com/${this.apiVersion}`;
   }
 
+  private async requestTemplateWithDeleteConflictRetry<T>(
+    path: string,
+    accessToken: string,
+    init: RequestInit,
+  ): Promise<T> {
+    const retryDelaysMs = [10_000, 20_000, 20_000];
+
+    for (let attempt = 0; attempt <= retryDelaysMs.length; attempt += 1) {
+      try {
+        return await this.request<T>(path, accessToken, init);
+      } catch (error) {
+        const retryable =
+          error instanceof MetaApiError && Number(error.details?.metaSubcode) === 2388023;
+        if (!retryable || attempt === retryDelaysMs.length) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryDelaysMs[attempt]));
+      }
+    }
+
+    throw new ExternalServiceError(
+      'Meta template request retry failed',
+      'META_TEMPLATE_REQUEST_RETRY_FAILED',
+    );
+  }
+
   private async request<T>(
     path: string,
     accessToken: string,
@@ -182,7 +208,7 @@ export class MetaWhatsAppClient {
     accessToken: string,
     body: MetaCreateMessageTemplateRequest,
   ): Promise<MetaCreateMessageTemplateResponse> {
-    return this.request<MetaCreateMessageTemplateResponse>(
+    return this.requestTemplateWithDeleteConflictRetry<MetaCreateMessageTemplateResponse>(
       `/${metaWabaId}/message_templates`,
       accessToken,
       {
@@ -214,13 +240,15 @@ export class MetaWhatsAppClient {
     accessToken: string,
     body: MetaUpdateMessageTemplateRequest,
   ): Promise<MetaUpdateMessageTemplateResponse> {
-    return this.request<MetaUpdateMessageTemplateResponse>(
-      `/${metaTemplateId}`,
+    const path = `/${metaTemplateId}`;
+    const init: RequestInit = {
+      method: 'POST',
+      body: JSON.stringify(body),
+    };
+    return this.requestTemplateWithDeleteConflictRetry<MetaUpdateMessageTemplateResponse>(
+      path,
       accessToken,
-      {
-        method: 'POST',
-        body: JSON.stringify(body),
-      },
+      init,
     );
   }
 

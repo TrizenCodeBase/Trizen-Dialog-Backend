@@ -1,6 +1,8 @@
 export { createPlatformAdminRouter } from './platformAdmin.routes';
 export {
   createOrganizationSchema,
+  approveSignupRequestSchema,
+  listSignupRequestsQuerySchema,
   platformLoginSchema,
   listOrganizationsQuerySchema,
   updateOrganizationSchema,
@@ -8,8 +10,11 @@ export {
 } from './platformAdmin.schemas';
 export type {
   CreateOrganizationInput,
+  ApproveSignupRequestInput,
+  ApproveSignupRequestResultDto,
   CreateOrganizationResultDto,
   ListOrganizationsQuery,
+  ListSignupRequestsQuery,
   OrganizationDetailDto,
   OrganizationSummaryDto,
   PlatformAdminUserDto,
@@ -18,6 +23,7 @@ export type {
   PlatformPhoneNumberDto,
   PlatformWhatsAppAccountDetailDto,
   PlatformWhatsAppAccountDto,
+  SignupRequestDto,
   DeleteWhatsAppAccountResultDto,
   UpdateOrganizationInput,
   UpdateOrganizationStatusInput,

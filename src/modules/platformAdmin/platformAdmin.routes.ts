@@ -5,6 +5,8 @@ import { requirePlatformAdmin } from '../../middleware/requireRole';
 import { validate } from '../../middleware/validate';
 import {
   createOrganizationSchema,
+  approveSignupRequestSchema,
+  listSignupRequestsQuerySchema,
   listOrganizationsQuerySchema,
   platformLoginSchema,
   updateOrganizationSchema,
@@ -12,10 +14,12 @@ import {
 } from './platformAdmin.schemas';
 import {
   createOrganizationHandler,
+  approveSignupRequestHandler,
   deleteOrganizationWhatsAppAccountHandler,
   getOrganizationHandler,
   getOrganizationWhatsAppAccountHandler,
   listOrganizationsHandler,
+  listSignupRequestsHandler,
   listOrganizationWhatsAppAccountsHandler,
   platformLoginHandler,
   platformMeHandler,
@@ -31,6 +35,16 @@ export function createPlatformAdminRouter(): Router {
   router.use(platformAdminAuth, requirePlatformAdmin);
 
   router.get('/auth/me', asyncHandler(platformMeHandler));
+  router.get(
+    '/signup-requests',
+    validate(listSignupRequestsQuerySchema, 'query'),
+    asyncHandler(listSignupRequestsHandler),
+  );
+  router.post(
+    '/signup-requests/:id/approve',
+    validate(approveSignupRequestSchema),
+    asyncHandler(approveSignupRequestHandler),
+  );
 
   router.get(
     '/organizations',

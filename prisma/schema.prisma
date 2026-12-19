@@ -39,6 +39,7 @@ model Organization {
   callingSettings        OrganizationCallingSettings?
   virtualNumbers         VirtualNumber[]
   maskedCallSessions     MaskedCallSession[]
+  signupRequests         SignupRequest[]
 
   @@index([isActive])
   @@index([createdById])
@@ -75,6 +76,7 @@ model User {
   updatedOutboundWebhooks  OutboundWebhookConfig[] @relation("OutboundWebhookUpdatedBy")
   createdOrganizations     Organization[]          @relation("OrganizationCreatedBy")
   uploadedContactGroups    ContactGroup[]          @relation("ContactGroupUploadedBy")
+  approvedSignupRequests   SignupRequest[]         @relation("SignupRequestApprover")
 
   @@index([isActive])
   @@index([isPlatformAdmin])
@@ -100,6 +102,30 @@ model OrganizationMember {
 
   @@unique([organizationId, userId])
   @@index([userId])
+}
+
+enum SignupRequestStatus {
+  PENDING
+  APPROVED
+}
+
+model SignupRequest {
+  id             String              @id @default(uuid())
+  fullName       String
+  email          String
+  companyName    String
+  status         SignupRequestStatus @default(PENDING)
+  organizationId String?             @unique
+  approvedById   String?
+  approvedAt     DateTime?           @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt      DateTime            @updatedAt @db.Timestamptz(3)
+
+  organization Organization? @relation(fields: [organizationId], references: [id], onDelete: SetNull)
+  approvedBy   User?         @relation("SignupRequestApprover", fields: [approvedById], references: [id], onDelete: SetNull)
+
+  @@index([status, createdAt(sort: Desc)])
+  @@index([email])
 }
 
 // =============================================================================

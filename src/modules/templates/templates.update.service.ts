@@ -100,7 +100,19 @@ export async function updateOrganizationTemplate(
     }
 
     if (error instanceof MetaApiError) {
-      throw new ValidationError(error.message, error.details);
+      const transientEnglishDeleteConflict =
+        error.details?.metaSubcode === 2388023;
+      throw new ValidationError(
+        transientEnglishDeleteConflict
+          ? 'Meta is still finishing the previous English template update. Please retry in a minute.'
+          : error.message,
+        {
+          ...error.details,
+          ...(transientEnglishDeleteConflict
+            ? { retryable: true, retryAfterSeconds: 60 }
+            : {}),
+        },
+      );
     }
 
     const message = error instanceof Error ? error.message : 'Meta template update failed';

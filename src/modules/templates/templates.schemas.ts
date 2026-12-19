@@ -183,6 +183,8 @@ const templateNameSchema = z
   .max(512)
   .regex(/^[a-z][a-z0-9_]*$/, 'Use lowercase letters, numbers, and underscores');
 
+const TEMPLATE_MEDIA_HANDLE_MAX_LENGTH = 4096;
+
 const templateUrlButtonSchema = z.object({
   type: z.literal('URL'),
   text: z.string().min(1).max(25),
@@ -215,7 +217,7 @@ const templateButtonSchema = z.discriminatedUnion('type', [
 ]);
 
 const carouselCardSchema = z.object({
-  imageHandle: z.string().min(1).max(2048),
+  imageHandle: z.string().min(1).max(TEMPLATE_MEDIA_HANDLE_MAX_LENGTH),
   imageMediaUrl: z.string().url().max(2048).optional(),
   bodyText: z.string().min(1).max(160),
   button: z
@@ -295,7 +297,7 @@ export const createTemplateSchema = z
         z.object({ text: z.string().min(1).max(60) }),
         z.object({
           format: z.enum(['IMAGE', 'VIDEO', 'DOCUMENT']),
-          handle: z.string().min(1).max(2048),
+          handle: z.string().min(1).max(TEMPLATE_MEDIA_HANDLE_MAX_LENGTH),
           mediaUrl: z.string().url().max(2048).optional(),
         }),
       ])
@@ -333,7 +335,7 @@ const updateTemplateBodySchema = z
         z.object({ text: z.string().min(1).max(60) }),
         z.object({
           format: z.enum(['IMAGE', 'VIDEO', 'DOCUMENT']),
-          handle: z.string().min(1).max(2048),
+          handle: z.string().min(1).max(TEMPLATE_MEDIA_HANDLE_MAX_LENGTH),
           mediaUrl: z.string().url().max(2048).optional(),
         }),
       ])

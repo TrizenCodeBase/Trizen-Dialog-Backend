@@ -13,8 +13,17 @@ export const updateProfileSchema = z
   })
   .strict();
 
+export const signupRequestSchema = z
+  .object({
+    fullName: z.string().trim().min(2).max(200),
+    email: z.string().trim().email().transform((email) => email.toLowerCase()),
+    companyName: z.string().trim().min(2).max(120),
+  })
+  .strict();
+
 export type LoginInput = z.infer<typeof loginSchema>;
 export type UpdateProfileInput = z.infer<typeof updateProfileSchema>;
+export type SignupRequestInput = z.infer<typeof signupRequestSchema>;
 
 export type AuthUserDto = {
   id: string;

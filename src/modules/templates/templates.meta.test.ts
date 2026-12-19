@@ -6,6 +6,62 @@ import {
   parseTemplateComponents,
   validateButtonDrafts,
 } from './templates.meta';
+import { createTemplateSchema, updateTemplateSchema } from './templates.schemas';
+
+describe('template media handle validation', () => {
+  it('accepts Meta handles over 2048 characters up to 4096', () => {
+    const accountId = '00000000-0000-4000-8000-000000000000';
+    const handle = 'h'.repeat(2049);
+    const header = { format: 'IMAGE' as const, handle };
+    const body = { text: 'Hello' };
+
+    assert.equal(
+      createTemplateSchema.safeParse({
+        whatsAppAccountId: accountId,
+        name: 'sample_template',
+        language: 'en',
+        category: 'UTILITY',
+        header,
+        body,
+      }).success,
+      true,
+    );
+    assert.equal(
+      updateTemplateSchema.safeParse({
+        whatsAppAccountId: accountId,
+        header,
+        body,
+      }).success,
+      true,
+    );
+    assert.equal(
+      createTemplateSchema.safeParse({
+        whatsAppAccountId: accountId,
+        name: 'carousel_template',
+        language: 'en',
+        category: 'UTILITY',
+        templateFormat: 'carousel',
+        carouselCards: [
+          { imageHandle: handle, bodyText: 'First card' },
+          { imageHandle: handle, bodyText: 'Second card' },
+        ],
+        body,
+      }).success,
+      true,
+    );
+    assert.equal(
+      createTemplateSchema.safeParse({
+        whatsAppAccountId: accountId,
+        name: 'oversized_template',
+        language: 'en',
+        category: 'UTILITY',
+        header: { format: 'IMAGE', handle: 'h'.repeat(4097) },
+        body,
+      }).success,
+      false,
+    );
+  });
+});
 
 describe('parseTemplateComponents', () => {
   it('parses body, footer, and URL button', () => {

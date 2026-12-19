@@ -1,10 +1,16 @@
+import { Prisma } from '@prisma/client';
 import { getPrismaClient } from '../../infrastructure/prisma/client';
-import { ConflictError, InternalServerError } from '../../shared/errors/AppError';
+import {
+  ConflictError,
+  InternalServerError,
+  NotFoundError,
+} from '../../shared/errors/AppError';
 import type {
   OrganizationDetailDto,
   OrganizationSummaryDto,
   PlatformPhoneNumberDto,
   PlatformWhatsAppAccountDto,
+  SignupRequestDto,
 } from './platformAdmin.schemas';
 
 export type PlatformAdminRow = {
@@ -122,6 +128,51 @@ export type CreateOrganizationWithAdminResult = {
   adminUserId: string;
 };
 
+async function createOrganizationAndAdmin(
+  tx: Prisma.TransactionClient,
+  input: CreateOrganizationWithAdminInput,
+): Promise<CreateOrganizationWithAdminResult> {
+  const existingUser = await tx.user.findUnique({
+    where: { email: input.adminEmail.toLowerCase() },
+    select: { id: true },
+  });
+  if (existingUser) {
+    throw new ConflictError(
+      'A user with this email already exists',
+      'ADMIN_EMAIL_ALREADY_EXISTS',
+    );
+  }
+
+  const organization = await tx.organization.create({
+    data: {
+      name: input.name,
+      slug: input.slug,
+      isActive: true,
+      createdById: input.createdById,
+    },
+  });
+
+  const adminUser = await tx.user.create({
+    data: {
+      email: input.adminEmail.toLowerCase(),
+      passwordHash: input.adminPasswordHash,
+      firstName: input.adminFirstName,
+      lastName: input.adminLastName,
+      isActive: true,
+    },
+  });
+
+  await tx.organizationMember.create({
+    data: {
+      organizationId: organization.id,
+      userId: adminUser.id,
+      role: 'ADMIN',
+    },
+  });
+
+  return { organizationId: organization.id, adminUserId: adminUser.id };
+}
+
 export async function createOrganizationWithAdmin(
   input: CreateOrganizationWithAdminInput,
 ): Promise<CreateOrganizationWithAdminResult> {
@@ -130,49 +181,108 @@ export async function createOrganizationWithAdmin(
     throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
   }
 
+  return prisma.$transaction((tx) => createOrganizationAndAdmin(tx, input));
+}
+
+export async function listPendingSignupRequests(input: {
+  page: number;
+  limit: number;
+}): Promise<{ items: SignupRequestDto[]; total: number }> {
+  const prisma = getPrismaClient();
+  if (!prisma) {
+    throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
+  }
+
+  const where = { status: 'PENDING' as const };
+  const [rows, total] = await Promise.all([
+    prisma.signupRequest.findMany({
+      where,
+      orderBy: { createdAt: 'desc' },
+      skip: (input.page - 1) * input.limit,
+      take: input.limit,
+      select: {
+        id: true,
+        fullName: true,
+        email: true,
+        companyName: true,
+        status: true,
+        createdAt: true,
+      },
+    }),
+    prisma.signupRequest.count({ where }),
+  ]);
+
+  return {
+    items: rows.map((row) => ({ ...row, createdAt: row.createdAt.toISOString() })),
+    total,
+  };
+}
+
+export async function getSignupRequestForApproval(id: string): Promise<SignupRequestDto | null> {
+  const prisma = getPrismaClient();
+  if (!prisma) {
+    throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
+  }
+
+  const request = await prisma.signupRequest.findUnique({
+    where: { id },
+    select: {
+      id: true,
+      fullName: true,
+      email: true,
+      companyName: true,
+      status: true,
+      createdAt: true,
+    },
+  });
+  return request ? { ...request, createdAt: request.createdAt.toISOString() } : null;
+}
+
+export async function approveSignupRequestAndCreateOrganization(input: {
+  id: string;
+  createdById: string;
+  slug: string;
+  adminPasswordHash: string;
+}): Promise<CreateOrganizationWithAdminResult> {
+  const prisma = getPrismaClient();
+  if (!prisma) {
+    throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
+  }
+
   return prisma.$transaction(async (tx) => {
-    // Enforce one user -> one org: reusing an existing email (including an
-    // existing Platform Super Admin's) as a new client's admin would silently
-    // attach that identity to a second organization.
-    const existingUser = await tx.user.findUnique({
-      where: { email: input.adminEmail.toLowerCase() },
-      select: { id: true },
-    });
-    if (existingUser) {
-      throw new ConflictError(
-        'A user with this email already exists',
-        'ADMIN_EMAIL_ALREADY_EXISTS',
-      );
+    const request = await tx.signupRequest.findUnique({ where: { id: input.id } });
+    if (!request) {
+      throw new NotFoundError('Signup request not found', 'SIGNUP_REQUEST_NOT_FOUND');
+    }
+    if (request.status !== 'PENDING') {
+      throw new ConflictError('Signup request has already been approved', 'SIGNUP_REQUEST_PROCESSED');
     }
 
-    const organization = await tx.organization.create({
-      data: {
-        name: input.name,
-        slug: input.slug,
-        isActive: true,
-        createdById: input.createdById,
-      },
+    const [firstName = request.fullName, ...lastNameParts] = request.fullName.split(/\s+/);
+    const result = await createOrganizationAndAdmin(tx, {
+      name: request.companyName,
+      slug: input.slug,
+      createdById: input.createdById,
+      adminEmail: request.email,
+      adminFirstName: firstName,
+      adminLastName: lastNameParts.join(' '),
+      adminPasswordHash: input.adminPasswordHash,
     });
 
-    const adminUser = await tx.user.create({
+    const updated = await tx.signupRequest.updateMany({
+      where: { id: request.id, status: 'PENDING' },
       data: {
-        email: input.adminEmail.toLowerCase(),
-        passwordHash: input.adminPasswordHash,
-        firstName: input.adminFirstName,
-        lastName: input.adminLastName,
-        isActive: true,
+        status: 'APPROVED',
+        organizationId: result.organizationId,
+        approvedById: input.createdById,
+        approvedAt: new Date(),
       },
     });
+    if (updated.count !== 1) {
+      throw new ConflictError('Signup request has already been approved', 'SIGNUP_REQUEST_PROCESSED');
+    }
 
-    await tx.organizationMember.create({
-      data: {
-        organizationId: organization.id,
-        userId: adminUser.id,
-        role: 'ADMIN',
-      },
-    });
-
-    return { organizationId: organization.id, adminUserId: adminUser.id };
+    return result;
   });
 }
 

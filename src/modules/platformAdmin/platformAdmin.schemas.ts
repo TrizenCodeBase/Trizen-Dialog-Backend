@@ -44,6 +44,33 @@ export const listOrganizationsQuerySchema = z.object({
 
 export type ListOrganizationsQuery = z.infer<typeof listOrganizationsQuerySchema>;
 
+export const listSignupRequestsQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+export type ListSignupRequestsQuery = z.infer<typeof listSignupRequestsQuerySchema>;
+
+export const approveSignupRequestSchema = z.object({
+  adminPassword: z.string().min(8).max(200),
+});
+
+export type ApproveSignupRequestInput = z.infer<typeof approveSignupRequestSchema>;
+
+export type SignupRequestDto = {
+  id: string;
+  fullName: string;
+  email: string;
+  companyName: string;
+  status: 'PENDING' | 'APPROVED';
+  createdAt: string;
+};
+
+export type ApproveSignupRequestResultDto = {
+  organization: OrganizationSummaryDto;
+  adminUser: PlatformAdminUserDto;
+};
+
 export type OrganizationSummaryDto = {
   id: string;
   name: string;

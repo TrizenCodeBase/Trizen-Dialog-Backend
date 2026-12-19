@@ -1,13 +1,20 @@
 import { Request, Response } from 'express';
 import { AppResponse } from '../../shared/responses/AppResponse';
 import { getValidated } from '../../middleware/validate';
-import type { LoginInput, UpdateProfileInput } from './auth.schemas';
+import type { LoginInput, SignupRequestInput, UpdateProfileInput } from './auth.schemas';
 import { getMeFromTokenPayload, login, updateMeFromTokenPayload } from './auth.service';
+import { createSignupRequest } from './auth.repository';
 
 export async function loginHandler(req: Request, res: Response): Promise<void> {
   const body = getValidated<LoginInput>(req, 'body');
   const result = await login(body);
   AppResponse.success(res, 'Login successful', result);
+}
+
+export async function signupRequestHandler(req: Request, res: Response): Promise<void> {
+  const body = getValidated<SignupRequestInput>(req, 'body');
+  await createSignupRequest(body);
+  AppResponse.created(res, 'Access request submitted', { submitted: true });
 }
 
 export async function meHandler(req: Request, res: Response): Promise<void> {

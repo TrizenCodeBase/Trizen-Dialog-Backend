@@ -8,7 +8,7 @@ import {
 } from '@aws-sdk/client-s3';
 import { validateEnv } from '../../config/env';
 import logger from '../logging/logger';
-import { verifyTemplateMediaAccessToken } from './templateMediaAccess';
+import { buildTemplateMediaAssetPath } from './templateMediaAccess';
 
 let s3Client: S3Client | null = null;
 let bucketEnsured = false;
@@ -137,24 +137,8 @@ export function extractObjectKeyFromTemplateMediaUrl(url: string): string | null
   }
 }
 
-function minioPublicUrlFromAssetPath(assetPath: string): string | null {
-  try {
-    const token = new URL(assetPath, 'http://localhost').searchParams.get('token');
-    if (!token) {
-      return null;
-    }
-    const access = verifyTemplateMediaAccessToken(token);
-    if (!access) {
-      return null;
-    }
-    return normalizeTemplateMediaPublicUrl(buildCanonicalPublicUrl(access.objectKey));
-  } catch {
-    return null;
-  }
-}
-
 /**
- * Returns a browser-loadable MinIO public URL for template preview images.
+ * Returns a browser-loadable URL for template preview media.
  */
 export function resolveTemplateMediaUrlForClient(
   organizationId: string,
@@ -170,15 +154,12 @@ export function resolveTemplateMediaUrlForClient(
   }
 
   if (trimmed.startsWith('/media/asset?')) {
-    return minioPublicUrlFromAssetPath(trimmed) ?? trimmed;
+    return trimmed;
   }
 
   const objectKey = extractObjectKeyFromTemplateMediaUrl(trimmed);
   if (objectKey && objectKey.startsWith(`${organizationId}/`)) {
-    const canonical = trimmed.startsWith('http')
-      ? trimmed
-      : buildCanonicalPublicUrl(objectKey);
-    return normalizeTemplateMediaPublicUrl(canonical);
+    return buildTemplateMediaAssetPath(organizationId, objectKey);
   }
 
   if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {

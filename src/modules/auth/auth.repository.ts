@@ -1,7 +1,22 @@
 import { Prisma } from '@prisma/client';
 import { getPrismaClient } from '../../infrastructure/prisma/client';
 import { ConflictError, InternalServerError } from '../../shared/errors/AppError';
-import type { UpdateProfileInput } from './auth.schemas';
+import type { SignupRequestInput, UpdateProfileInput } from './auth.schemas';
+
+export async function createSignupRequest(input: SignupRequestInput): Promise<void> {
+  const prisma = getPrismaClient();
+  if (!prisma) {
+    throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
+  }
+
+  await prisma.signupRequest.create({
+    data: {
+      fullName: input.fullName,
+      email: input.email,
+      companyName: input.companyName,
+    },
+  });
+}
 
 export type UserWithMembershipDto = {
   id: string;
