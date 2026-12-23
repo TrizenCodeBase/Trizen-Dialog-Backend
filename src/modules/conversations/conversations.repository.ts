@@ -129,13 +129,25 @@ export async function upsertConversationForInbound(input: {
   if (matches.length > 0) {
     await prisma.conversation.updateMany({
       where: { id: { in: matches.map((row) => row.id) } },
+      data: { unreadCount: { increment: 1 } },
+    });
+    await prisma.conversation.updateMany({
+      where: {
+        id: { in: matches.map((row) => row.id) },
+        lastMessageAt: { lt: input.occurredAt },
+      },
       data: {
         lastMessageAt: input.occurredAt,
-        lastInboundAt: input.occurredAt,
         lastMessageDirection: 'INBOUND',
         lastMessagePreview: input.preview,
-        unreadCount: { increment: 1 },
       },
+    });
+    await prisma.conversation.updateMany({
+      where: {
+        id: { in: matches.map((row) => row.id) },
+        OR: [{ lastInboundAt: null }, { lastInboundAt: { lt: input.occurredAt } }],
+      },
+      data: { lastInboundAt: input.occurredAt },
     });
     return;
   }
@@ -230,15 +242,15 @@ async function loadRecentInboundTimes(organizationId: string): Promise<Map<strin
       direction: 'INBOUND',
       createdAt: { gte: since },
     },
-    select: { phoneNumberId: true, recipientPhone: true, createdAt: true },
-    orderBy: { createdAt: 'desc' },
+    select: { phoneNumberId: true, recipientPhone: true, occurredAt: true },
+    orderBy: { occurredAt: 'desc' },
     take: 800,
   });
 
   for (const row of rows) {
     const key = contactKey(row.phoneNumberId, row.recipientPhone);
     if (!key || map.has(key)) continue;
-    map.set(key, row.createdAt);
+    map.set(key, row.occurredAt);
   }
   return map;
 }
@@ -266,10 +278,10 @@ export async function findLatestInboundForContact(input: {
         ...(last10 ? [{ recipientPhone: { endsWith: last10 } }] : []),
       ],
     },
-    orderBy: { createdAt: 'desc' },
-    select: { createdAt: true, recipientPhone: true },
+    orderBy: { occurredAt: 'desc' },
+    select: { occurredAt: true, recipientPhone: true },
   });
-  return row;
+  return row ? { createdAt: row.occurredAt, recipientPhone: row.recipientPhone } : null;
 }
 
 export async function listConversationsByOrganization(input: {
@@ -379,11 +391,15 @@ const threadMessageSelect = {
   type: true,
   status: true,
   bodyText: true,
+  contactName: true,
+  replyType: true,
+  replyPayload: true,
+  responseCategory: true,
   metaTemplateName: true,
   components: true,
   errorCode: true,
   errorMessage: true,
-  createdAt: true,
+  occurredAt: true,
   sentAt: true,
   deliveredAt: true,
   readAt: true,
@@ -397,11 +413,15 @@ type ThreadMessageRow = {
   type: string;
   status: string;
   bodyText: string | null;
+  contactName: string | null;
+  replyType: string | null;
+  replyPayload: string | null;
+  responseCategory: import('@prisma/client').CampaignResponseCategory | null;
   metaTemplateName: string | null;
   components: unknown;
   errorCode: string | null;
   errorMessage: string | null;
-  createdAt: Date;
+  occurredAt: Date;
   sentAt: Date | null;
   deliveredAt: Date | null;
   readAt: Date | null;
@@ -416,12 +436,16 @@ function toThreadMessageDto(row: ThreadMessageRow): ConversationThreadMessageDto
     type: row.type,
     status: row.status,
     bodyText: row.bodyText,
+    contactName: row.contactName,
+    replyType: row.replyType,
+    replyPayload: row.replyPayload,
+    responseCategory: row.responseCategory,
     metaTemplateName: row.metaTemplateName,
     components: row.components,
     buttons: resolveTemplateButtonsFromComponents(row.templateVersion?.components, row.components),
     errorCode: row.errorCode,
     errorMessage: row.errorMessage,
-    createdAt: row.createdAt.toISOString(),
+    createdAt: row.occurredAt.toISOString(),
     sentAt: row.sentAt?.toISOString() ?? null,
     deliveredAt: row.deliveredAt?.toISOString() ?? null,
     readAt: row.readAt?.toISOString() ?? null,
@@ -460,7 +484,7 @@ export async function listThreadMessages(input: {
   const [rows, total] = await Promise.all([
     prisma.message.findMany({
       where,
-      orderBy: { createdAt: 'desc' },
+      orderBy: { occurredAt: 'desc' },
       skip,
       take: input.limit,
       select: threadMessageSelect,

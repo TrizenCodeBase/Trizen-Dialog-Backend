@@ -7,10 +7,15 @@ import {
   createCampaignSchema,
   listCampaignsQuerySchema,
   updateCampaignRecipientSchema,
+  campaignResponsesQuerySchema,
+  campaignReplyMappingInputSchema,
 } from './campaigns.schemas';
 import {
   createCampaignHandler,
   getCampaignHandler,
+  listCampaignResponsesHandler,
+  listCampaignReplyMappingsHandler,
+  upsertCampaignReplyMappingHandler,
   listCampaignsHandler,
   updateCampaignRecipientHandler,
   stopCampaignHandler,
@@ -26,6 +31,18 @@ export function createCampaignsRouter(): Router {
     requireMessagesWrite,
     validate(createCampaignSchema),
     asyncHandler(createCampaignHandler),
+  );
+  router.get(
+    '/:id/responses',
+    validate(campaignResponsesQuerySchema, 'query'),
+    asyncHandler(listCampaignResponsesHandler),
+  );
+  router.get('/:id/reply-mappings', asyncHandler(listCampaignReplyMappingsHandler));
+  router.put(
+    '/:id/reply-mappings',
+    requireMessagesWrite,
+    validate(campaignReplyMappingInputSchema),
+    asyncHandler(upsertCampaignReplyMappingHandler),
   );
   router.get('/:id', asyncHandler(getCampaignHandler));
   router.patch('/:id/stop', requireMessagesWrite, asyncHandler(stopCampaignHandler));

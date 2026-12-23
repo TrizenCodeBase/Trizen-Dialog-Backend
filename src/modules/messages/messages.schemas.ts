@@ -65,6 +65,8 @@ export type OutboundTemplateMessageInput = {
   metaTemplateName: string;
   metaComponents: MetaSendTemplateComponent[];
   bodyText?: string | null;
+  campaignId?: string;
+  campaignRecipientId?: string;
 };
 
 export type CreatedOutboundMessageDto = {
@@ -80,6 +82,7 @@ export const sendTemplateMessageSchema = z.object({
     .optional(),
   idempotencyKey: z.string().min(1).max(200),
   phoneNumberId: z.string().uuid().optional(),
+  campaignId: z.string().uuid().optional(),
 });
 
 export type SendTemplateMessageInput = z.infer<typeof sendTemplateMessageSchema>;

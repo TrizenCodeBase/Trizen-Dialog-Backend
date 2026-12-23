@@ -34,11 +34,15 @@ export async function metaWebhookReceiveHandler(req: Request, res: Response): Pr
       correlationId: req.correlationId,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Webhook ingest failed';
-    logger.warn('Meta webhook ingest failed — returning 200 to avoid Meta retries', {
+    const statusCode =
+      error instanceof AppError && error.statusCode < 500 ? error.statusCode : 503;
+    logger.error('Meta webhook was not durably accepted', {
       correlationId: req.correlationId,
-      message,
+      errorType: error instanceof Error ? error.name : 'UnknownError',
+      statusCode,
     });
+    res.status(statusCode).send(statusCode === 503 ? 'TEMPORARY_FAILURE' : 'INVALID_WEBHOOK');
+    return;
   }
 
   res.status(200).send('EVENT_RECEIVED');

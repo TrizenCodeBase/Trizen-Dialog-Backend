@@ -45,6 +45,18 @@ export function extractMetaWabaId(payload: unknown): string | null {
   return entry.id;
 }
 
+export function extractMetaWabaIds(payload: unknown): string[] {
+  if (!isRecord(payload)) {
+    return [];
+  }
+  return [...new Set(asArray(payload.entry).flatMap((entry) => {
+    if (!isRecord(entry) || typeof entry.id !== 'string') {
+      return [];
+    }
+    return [entry.id];
+  }))];
+}
+
 export function detectWebhookEventType(payload: unknown): WebhookEventType {
   if (!isRecord(payload)) {
     return 'UNKNOWN';
@@ -78,42 +90,7 @@ export function detectWebhookEventType(payload: unknown): WebhookEventType {
   return 'UNKNOWN';
 }
 
-export function extractMetaEventId(payload: unknown, rawBody: string): string {
-  if (!isRecord(payload)) {
-    return createHash('sha256').update(rawBody, 'utf8').digest('hex');
-  }
-
-  for (const entry of asArray(payload.entry)) {
-    if (!isRecord(entry)) {
-      continue;
-    }
-
-    for (const change of asArray(entry.changes)) {
-      if (!isRecord(change) || !isRecord(change.value)) {
-        continue;
-      }
-
-      const statuses = asArray(change.value.statuses);
-      for (const status of statuses) {
-        if (isRecord(status) && typeof status.id === 'string') {
-          return status.id;
-        }
-      }
-
-      const messages = asArray(change.value.messages);
-      for (const message of messages) {
-        if (isRecord(message) && typeof message.id === 'string') {
-          return message.id;
-        }
-      }
-
-      if (coerceMetaTemplateId(change.value.message_template_id)) {
-        const event = typeof change.value.event === 'string' ? change.value.event : 'update';
-        return `${coerceMetaTemplateId(change.value.message_template_id)}:${event}`;
-      }
-    }
-  }
-
+export function extractMetaEventId(_payload: unknown, rawBody: string): string {
   return createHash('sha256').update(rawBody, 'utf8').digest('hex');
 }
 
@@ -122,6 +99,7 @@ export type MetaMessageStatusUpdate = {
   status: string;
   timestamp?: string;
   recipientId?: string;
+  metaPhoneNumberId?: string;
   errorCode?: string;
   errorMessage?: string;
   pricingCategory?: string;
@@ -156,12 +134,17 @@ export function extractMessageStatusUpdates(payload: unknown): MetaMessageStatus
         const firstError = errors.find(isRecord);
         const pricing = isRecord(status.pricing) ? status.pricing : undefined;
         const conversation = isRecord(status.conversation) ? status.conversation : undefined;
+        const metadata = isRecord(change.value.metadata) ? change.value.metadata : undefined;
 
         updates.push({
           id: status.id,
           status: status.status,
           timestamp: typeof status.timestamp === 'string' ? status.timestamp : undefined,
           recipientId: typeof status.recipient_id === 'string' ? status.recipient_id : undefined,
+          metaPhoneNumberId:
+            metadata && typeof metadata.phone_number_id === 'string'
+              ? metadata.phone_number_id
+              : undefined,
           errorCode: normalizeMetaStatusErrorCode(firstError?.code),
           errorMessage:
             firstError && typeof firstError.title === 'string'
@@ -311,8 +294,13 @@ export type MetaInboundMessage = {
   metaMessageId: string;
   metaPhoneNumberId: string;
   customerPhone: string;
+  customerName?: string;
   messageType: string;
   bodyText?: string;
+  contextMetaMessageId?: string;
+  replyType?: string;
+  replyPayload?: string;
+  replyTitle?: string;
   timestamp?: string;
   rawPayload: JsonRecord;
 };
@@ -331,9 +319,25 @@ function mapInboundMessageType(type: string): string {
       return 'AUDIO';
     case 'interactive':
       return 'INTERACTIVE';
+    case 'button':
+      return 'INTERACTIVE';
     default:
       return 'UNKNOWN';
   }
+}
+
+function readString(record: JsonRecord | undefined, key: string): string | undefined {
+  const value = record?.[key];
+  return typeof value === 'string' ? value : undefined;
+}
+
+function readMetaContactName(contacts: unknown[], customerPhone: string): string | undefined {
+  const contact = contacts.find((value) => isRecord(value) && value.wa_id === customerPhone);
+  if (!isRecord(contact) || !isRecord(contact.profile)) {
+    return undefined;
+  }
+  const name = readString(contact.profile, 'name')?.trim();
+  return name || undefined;
 }
 
 export function extractInboundMessages(payload: unknown): MetaInboundMessage[] {
@@ -371,18 +375,53 @@ export function extractInboundMessages(payload: unknown): MetaInboundMessage[] {
 
         const messageType =
           typeof message.type === 'string' ? mapInboundMessageType(message.type) : 'UNKNOWN';
+        const type = readString(message, 'type')?.toLowerCase();
+        const text = isRecord(message.text) ? message.text : undefined;
+        const button = isRecord(message.button) ? message.button : undefined;
+        const interactive = isRecord(message.interactive) ? message.interactive : undefined;
+        const buttonReply =
+          interactive && isRecord(interactive.button_reply) ? interactive.button_reply : undefined;
+        const listReply =
+          interactive && isRecord(interactive.list_reply) ? interactive.list_reply : undefined;
+        const context = isRecord(message.context) ? message.context : undefined;
 
         let bodyText: string | undefined;
-        if (messageType === 'TEXT' && isRecord(message.text) && typeof message.text.body === 'string') {
-          bodyText = message.text.body;
+        let replyType: string | undefined;
+        let replyPayload: string | undefined;
+        let replyTitle: string | undefined;
+        if (type === 'text') {
+          bodyText = readString(text, 'body');
+          replyType = 'TEXT';
+        } else if (type === 'button') {
+          replyType = 'BUTTON';
+          replyTitle = readString(button, 'text');
+          replyPayload = readString(button, 'payload');
+          bodyText = replyTitle;
+        } else if (type === 'interactive' && buttonReply) {
+          replyType = 'INTERACTIVE_BUTTON';
+          replyTitle = readString(buttonReply, 'title');
+          replyPayload = readString(buttonReply, 'id');
+          bodyText = replyTitle;
+        } else if (type === 'interactive' && listReply) {
+          replyType = 'INTERACTIVE_LIST';
+          replyTitle = readString(listReply, 'title');
+          replyPayload = readString(listReply, 'id');
+          bodyText = replyTitle;
+        } else {
+          replyType = 'OTHER';
         }
 
         messages.push({
           metaMessageId: message.id,
           metaPhoneNumberId,
           customerPhone: message.from,
+          customerName: readMetaContactName(asArray(value.contacts), message.from),
           messageType,
           bodyText,
+          contextMetaMessageId: readString(context, 'id'),
+          replyType,
+          replyPayload,
+          replyTitle,
           timestamp: typeof message.timestamp === 'string' ? message.timestamp : undefined,
           rawPayload: message,
         });

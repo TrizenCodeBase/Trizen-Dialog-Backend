@@ -1,4 +1,5 @@
 import { ValidationError } from '../../shared/errors/AppError';
+import { resolveCampaignRecipientForSend } from '../campaigns/campaigns.service';
 import { scheduleOutboundWebhook } from '../outboundWebhooks';
 import { findApprovedTemplateForSend } from '../templates/templates.repository';
 import { resolvePhoneForNotification } from '../whatsapp/whatsapp.service';
@@ -69,6 +70,16 @@ export async function sendOrganizationTemplateMessage(input: {
     template.components,
   );
   const bodyText = renderTemplateBodyTextFromComponents(template.components, metaComponents);
+  const campaignRecipientId = input.body.campaignId
+    ? await resolveCampaignRecipientForSend({
+        organizationId: input.organizationId,
+        campaignId: input.body.campaignId,
+        phone: input.body.to,
+        templateName: template.metaTemplateName,
+        language: template.language,
+        phoneNumberId: phone.id,
+      })
+    : undefined;
 
   const staged = await stageOutboundTemplateMessage({
     organizationId: input.organizationId,
@@ -79,6 +90,9 @@ export async function sendOrganizationTemplateMessage(input: {
     metaTemplateName: template.metaTemplateName,
     metaComponents,
     bodyText,
+    ...(campaignRecipientId
+      ? { campaignId: input.body.campaignId, campaignRecipientId }
+      : {}),
   });
 
   await enqueueStagedMessageSend(staged.messageId, input.correlationId);

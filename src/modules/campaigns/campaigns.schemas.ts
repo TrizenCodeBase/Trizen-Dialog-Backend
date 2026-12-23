@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import type { CampaignResponseCategory } from '@prisma/client';
 
 export const listCampaignsQuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -37,9 +38,69 @@ export const updateCampaignRecipientSchema = z.object({
   error: z.string().trim().max(500).optional(),
 });
 
+export const campaignResponsesQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(25),
+  category: z.enum([
+    'INTERESTED',
+    'NOT_INTERESTED',
+    'CONTACT_REQUESTED',
+    'PRICING_INQUIRY',
+    'GENERAL_REPLY',
+    'UNCLASSIFIED',
+  ]).optional(),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^[+\d\s().-]{4,20}$/)
+    .refine((value) => value.replace(/\D/g, '').length >= 4)
+    .optional(),
+});
+
+export const campaignReplyMappingInputSchema = z.object({
+  payload: z.string().trim().min(1).max(200),
+  category: z.enum([
+    'INTERESTED',
+    'NOT_INTERESTED',
+    'CONTACT_REQUESTED',
+    'PRICING_INQUIRY',
+    'GENERAL_REPLY',
+    'UNCLASSIFIED',
+  ]),
+  replyText: z.string().trim().max(200).nullable().optional(),
+});
+
 export type ListCampaignsQuery = z.infer<typeof listCampaignsQuerySchema>;
 export type CreateCampaignInput = z.infer<typeof createCampaignSchema>;
 export type UpdateCampaignRecipientInput = z.infer<typeof updateCampaignRecipientSchema>;
+export type CampaignResponsesQuery = z.infer<typeof campaignResponsesQuerySchema>;
+export type CampaignReplyMappingInput = z.infer<typeof campaignReplyMappingInputSchema>;
+
+export type CampaignResponseDto = {
+  id: string;
+  phone: string;
+  contactName: string | null;
+  category: CampaignResponseCategory;
+  replyType: string | null;
+  replyPayload: string | null;
+  replyText: string | null;
+  receivedAt: string;
+};
+
+export type CampaignResponseAnalyticsDto = {
+  totalCustomersReplied: number;
+  totalIncomingMessages: number;
+  interestedCustomers: number;
+  notInterestedCustomers: number;
+  followUpRequested: number;
+  deliveredRecipients: number;
+  responseRate: number | null;
+  latestResponse: {
+    phone: string;
+    category: CampaignResponseDto['category'];
+    receivedAt: string;
+  } | null;
+};
 
 export type CampaignRecipientDto = {
   phone: string;

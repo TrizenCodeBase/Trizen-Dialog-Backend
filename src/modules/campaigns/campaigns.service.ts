@@ -17,6 +17,33 @@ function prisma() {
   return client;
 }
 
+export async function resolveCampaignRecipientForSend(input: {
+  organizationId: string;
+  campaignId: string;
+  phone: string;
+  templateName: string;
+  language: string;
+  phoneNumberId: string;
+}): Promise<string> {
+  const recipient = await prisma().campaignRecipient.findFirst({
+    where: {
+      campaignId: input.campaignId,
+      phone: input.phone,
+      campaign: {
+        organizationId: input.organizationId,
+        templateName: input.templateName,
+        language: input.language,
+        phoneNumberId: input.phoneNumberId,
+      },
+    },
+    select: { id: true },
+  });
+  if (!recipient) {
+    throw new ValidationError('Campaign recipient does not match the requested send');
+  }
+  return recipient.id;
+}
+
 function fromMessageStatus(status: MessageStatus): CampaignRecipientStatus {
   if (status === 'SENT') return 'SENT';
   if (status === 'DELIVERED') return 'DELIVERED';
@@ -137,12 +164,6 @@ async function refreshCounts(campaignId: string) {
 async function syncDeliveryFromMessages(organizationId: string, campaignIds: string[]): Promise<void> {
   if (campaignIds.length === 0) return;
   const db = prisma();
-  const campaigns = await db.campaign.findMany({
-    where: { id: { in: campaignIds }, organizationId },
-    select: { id: true, templateName: true, createdAt: true },
-  });
-  const campaignById = new Map(campaigns.map((item) => [item.id, item]));
-
   const recipients = await db.campaignRecipient.findMany({
     where: { campaignId: { in: campaignIds } },
     select: { id: true, campaignId: true, messageId: true, status: true, phone: true },
@@ -161,30 +182,7 @@ async function syncDeliveryFromMessages(organizationId: string, campaignIds: str
   const touched = new Set<string>();
 
   for (const recipient of recipients) {
-    let message = recipient.messageId ? byId.get(recipient.messageId) : undefined;
-    if (!message) {
-      const campaign = campaignById.get(recipient.campaignId);
-      const last10 = recipient.phone.slice(-10);
-      if (campaign && last10.length === 10) {
-        message = (await db.message.findFirst({
-          where: {
-            organizationId,
-            direction: 'OUTBOUND',
-            metaTemplateName: campaign.templateName,
-            recipientPhone: { contains: last10 },
-            createdAt: { gte: new Date(campaign.createdAt.getTime() - 120_000) },
-          },
-          orderBy: { createdAt: 'desc' },
-          select: {
-            id: true,
-            status: true,
-            errorMessage: true,
-            recipientPhone: true,
-            metaTemplateName: true,
-          },
-        })) ?? undefined;
-      }
-    }
+    const message = recipient.messageId ? byId.get(recipient.messageId) : undefined;
     if (!message) continue;
     const next = fromMessageStatus(message.status);
     if (next === recipient.status && recipient.messageId === message.id) continue;
@@ -371,7 +369,8 @@ export async function updateCampaignRecipient(
   campaignId: string,
   input: UpdateCampaignRecipientInput,
 ): Promise<CampaignDto> {
-  const existing = await prisma().campaign.findFirst({
+  const db = prisma();
+  const existing = await db.campaign.findFirst({
     where: { id: campaignId, organizationId },
     select: { id: true },
   });
@@ -379,11 +378,21 @@ export async function updateCampaignRecipient(
     throw new NotFoundError('Campaign not found', 'CAMPAIGN_NOT_FOUND');
   }
 
-  await prisma().campaignRecipient.update({
+  const recipient = await db.campaignRecipient.findUnique({
     where: { campaignId_phone: { campaignId, phone: input.phone } },
+    select: { id: true, messageId: true },
+  });
+  if (!recipient) {
+    throw new NotFoundError('Campaign recipient not found', 'CAMPAIGN_RECIPIENT_NOT_FOUND');
+  }
+  if (input.messageId && recipient.messageId !== input.messageId) {
+    throw new ValidationError('Campaign recipient message link is managed by the send operation');
+  }
+
+  await db.campaignRecipient.update({
+    where: { id: recipient.id },
     data: {
       status: toRecipientDb(input.status),
-      messageId: input.messageId,
       error: input.error,
     },
   });

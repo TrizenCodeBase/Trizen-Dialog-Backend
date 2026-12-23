@@ -13,6 +13,7 @@ export type WebhookEventStatus =
 export type WebhookIngestJobData = {
   webhookEventId: string;
   correlationId?: string;
+  attemptNumber?: number;
 };
 
 export type WebhookEventDto = {

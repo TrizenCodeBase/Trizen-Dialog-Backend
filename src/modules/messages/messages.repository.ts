@@ -4,6 +4,7 @@ import { InternalServerError, NotFoundError } from '../../shared/errors/AppError
 import type { MetaSendTemplateComponent } from '../../infrastructure/meta';
 import type { MessageDetailDto, MessageSummaryDto } from './messages.schemas';
 import type { MessageSendContextDto, OutboundTemplateMessageInput } from './messages.schemas';
+import type { CampaignResponseCategory } from '@prisma/client';
 
 export type MessageStatus = 'QUEUED' | 'SENT' | 'DELIVERED' | 'READ' | 'FAILED';
 
@@ -39,8 +40,24 @@ export function shouldApplyWebhookMessageStatus(
   return MESSAGE_STATUS_RANK[next] >= MESSAGE_STATUS_RANK[current];
 }
 
+export function shouldApplyWebhookMessageUpdate(input: {
+  currentStatus: MessageStatus;
+  nextStatus: MessageStatus;
+  currentUpdatedAt: Date | null;
+  eventTime: Date;
+}): boolean {
+  if (
+    input.currentUpdatedAt &&
+    input.eventTime.getTime() < input.currentUpdatedAt.getTime()
+  ) {
+    return false;
+  }
+  return shouldApplyWebhookMessageStatus(input.currentStatus, input.nextStatus);
+}
+
 export async function updateMessageFromStatusWebhook(input: {
   metaMessageId: string;
+  expectedPhoneNumberId?: string;
   status: MessageStatus;
   timestampSeconds?: number;
   errorCode?: string;
@@ -58,14 +75,31 @@ export async function updateMessageFromStatusWebhook(input: {
 
   const existing = await prisma.message.findUnique({
     where: { metaMessageId: input.metaMessageId },
-    select: { id: true, organizationId: true, correlationId: true, status: true },
+    select: {
+      id: true,
+      organizationId: true,
+      phoneNumberId: true,
+      correlationId: true,
+      status: true,
+      statusUpdatedAt: true,
+    },
   });
 
-  if (!existing) {
+  if (!existing || (input.expectedPhoneNumberId && existing.phoneNumberId !== input.expectedPhoneNumberId)) {
     return null;
   }
 
-  if (!shouldApplyWebhookMessageStatus(existing.status, input.status)) {
+  const eventTime = input.timestampSeconds
+    ? new Date(input.timestampSeconds * 1000)
+    : new Date();
+  if (
+    !shouldApplyWebhookMessageUpdate({
+      currentStatus: existing.status,
+      nextStatus: input.status,
+      currentUpdatedAt: existing.statusUpdatedAt,
+      eventTime,
+    })
+  ) {
     return {
       messageId: existing.id,
       organizationId: existing.organizationId,
@@ -73,10 +107,6 @@ export async function updateMessageFromStatusWebhook(input: {
       status: existing.status,
     };
   }
-
-  const eventTime = input.timestampSeconds
-    ? new Date(input.timestampSeconds * 1000)
-    : new Date();
 
   const statusChanged = existing.status !== input.status;
 
@@ -146,6 +176,12 @@ export async function createInboundMessageFromWebhook(input: {
   customerPhone: string;
   messageType: MessageType;
   bodyText?: string;
+  contactName?: string;
+  contextMetaMessageId?: string;
+  replyType?: string;
+  replyPayload?: string;
+  responseCategory: CampaignResponseCategory;
+  occurredAt: Date;
   rawPayload: object;
 }): Promise<{ messageId: string; created: boolean; normalizedCustomerPhone: string }> {
   const prisma = getPrismaClient();
@@ -166,23 +202,42 @@ export async function createInboundMessageFromWebhook(input: {
     return { messageId: existing.id, created: false, normalizedCustomerPhone };
   }
 
-  const row = await prisma.message.create({
-    data: {
-      organizationId: input.organizationId,
-      phoneNumberId: input.phoneNumberId,
-      direction: 'INBOUND',
-      recipientPhone: normalizedCustomerPhone,
-      type: input.messageType,
-      metaMessageId: input.metaMessageId,
-      bodyText: input.bodyText,
-      status: 'DELIVERED',
-      statusUpdatedAt: new Date(),
-      rawPayload: input.rawPayload as Prisma.InputJsonValue,
-    },
-    select: { id: true },
-  });
+  try {
+    const row = await prisma.message.create({
+      data: {
+        organizationId: input.organizationId,
+        phoneNumberId: input.phoneNumberId,
+        direction: 'INBOUND',
+        recipientPhone: normalizedCustomerPhone,
+        type: input.messageType,
+        metaMessageId: input.metaMessageId,
+        bodyText: input.bodyText,
+        contactName: input.contactName,
+        contextMetaMessageId: input.contextMetaMessageId,
+        replyType: input.replyType,
+        replyPayload: input.replyPayload,
+        responseCategory: input.responseCategory,
+        occurredAt: input.occurredAt,
+        status: 'DELIVERED',
+        statusUpdatedAt: input.occurredAt,
+        rawPayload: input.rawPayload as Prisma.InputJsonValue,
+      },
+      select: { id: true },
+    });
 
-  return { messageId: row.id, created: true, normalizedCustomerPhone };
+    return { messageId: row.id, created: true, normalizedCustomerPhone };
+  } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+      const duplicate = await prisma.message.findUnique({
+        where: { metaMessageId: input.metaMessageId },
+        select: { id: true },
+      });
+      if (duplicate) {
+        return { messageId: duplicate.id, created: false, normalizedCustomerPhone };
+      }
+    }
+    throw error;
+  }
 }
 
 export async function createOutboundTemplateMessage(
@@ -193,23 +248,40 @@ export async function createOutboundTemplateMessage(
     throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
   }
 
-  const row = await prisma.message.create({
-    data: {
-      organizationId: input.organizationId,
-      phoneNumberId: input.phoneNumberId,
-      correlationId: input.correlationId,
-      recipientPhone: input.recipientPhone,
-      type: 'TEMPLATE',
-      templateVersionId: input.templateVersionId,
-      metaTemplateName: input.metaTemplateName,
-      status: 'QUEUED',
-      components: input.metaComponents as Prisma.InputJsonValue,
-      bodyText: input.bodyText ?? null,
-    },
-    select: { id: true },
-  });
+  return prisma.$transaction(async (transaction) => {
+    const row = await transaction.message.create({
+      data: {
+        organizationId: input.organizationId,
+        phoneNumberId: input.phoneNumberId,
+        correlationId: input.correlationId,
+        recipientPhone: input.recipientPhone,
+        type: 'TEMPLATE',
+        templateVersionId: input.templateVersionId,
+        metaTemplateName: input.metaTemplateName,
+        status: 'QUEUED',
+        components: input.metaComponents as Prisma.InputJsonValue,
+        bodyText: input.bodyText ?? null,
+      },
+      select: { id: true },
+    });
 
-  return { messageId: row.id };
+    if (input.campaignId && input.campaignRecipientId) {
+      const linked = await transaction.campaignRecipient.updateMany({
+        where: {
+          id: input.campaignRecipientId,
+          campaignId: input.campaignId,
+          messageId: null,
+          status: { in: ['PENDING', 'SENDING'] },
+        },
+        data: { messageId: row.id, status: 'QUEUED' },
+      });
+      if (linked.count !== 1) {
+        throw new NotFoundError('Campaign recipient is no longer available for sending');
+      }
+    }
+
+    return { messageId: row.id };
+  });
 }
 
 export async function createOutboundTextMessage(input: {
@@ -340,12 +412,19 @@ export async function markMessageSent(input: {
     throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
   }
 
+  const sentAt = new Date();
+  await prisma.message.updateMany({
+    where: { id: input.messageId, status: 'QUEUED' },
+    data: {
+      status: 'SENT',
+      statusUpdatedAt: sentAt,
+      sentAt,
+    },
+  });
   const updated = await prisma.message.update({
     where: { id: input.messageId },
     data: {
-      status: 'SENT',
       metaMessageId: input.metaMessageId,
-      sentAt: new Date(),
     },
     select: { organizationId: true },
   });

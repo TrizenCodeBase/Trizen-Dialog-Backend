@@ -1,6 +1,7 @@
 import { validateEnv } from '../../config/env';
 import { decryptField } from '../../infrastructure/encryption/fieldCrypto';
 import { enqueueWebhookIngest } from '../../infrastructure/queues/queues';
+import { isQueueInfrastructureConfigured } from '../../infrastructure/queues/connection';
 import logger from '../../infrastructure/logging/logger';
 import {
   UnauthorizedError,
@@ -15,7 +16,7 @@ import {
   detectWebhookEventType,
   extractMetaEventId,
   extractMetaWabaId,
-  extractWebhookChangesForLog,
+  extractMetaWabaIds,
   parseWebhookPayload,
 } from './webhookPayload';
 import { verifyMetaWebhookSignature } from './webhookSignature';
@@ -67,19 +68,13 @@ export async function ingestMetaWebhook(input: {
     throw new ValidationError('Invalid JSON webhook body');
   }
 
-  const env = validateEnv();
-  for (const change of extractWebhookChangesForLog(payload)) {
-    logger.info('Meta webhook change received', {
-      correlationId: input.correlationId,
-      field: change.field,
-      value: change.value,
-      environment: env.NODE_ENV,
-    });
-  }
-
   const metaWabaId = extractMetaWabaId(payload);
   if (!metaWabaId) {
     throw new ValidationError('Unable to resolve Meta WABA id from webhook payload');
+  }
+  const metaWabaIds = extractMetaWabaIds(payload);
+  if (metaWabaIds.length !== 1) {
+    throw new ValidationError('A Meta webhook request must contain events for one WABA');
   }
 
   const account = await findWhatsAppAccountByMetaWabaId(metaWabaId);
@@ -94,6 +89,13 @@ export async function ingestMetaWebhook(input: {
     throw new UnauthorizedError('Invalid webhook signature', 'INVALID_WEBHOOK_SIGNATURE');
   }
 
+  logger.info('Meta webhook received', {
+    correlationId: input.correlationId,
+    metaWabaId,
+    eventType: detectWebhookEventType(payload),
+    environment: validateEnv().NODE_ENV,
+  });
+
   const metaEventId = extractMetaEventId(payload, input.rawBody);
   const eventType = detectWebhookEventType(payload);
 
@@ -107,37 +109,31 @@ export async function ingestMetaWebhook(input: {
   });
 
   if (isDuplicate && event.status === 'PROCESSED') {
-    logger.info('Duplicate webhook ignored', {
+    logger.info('Duplicate webhook already accepted', {
       correlationId: input.correlationId,
       metaEventId,
       webhookEventId: event.id,
+      status: event.status,
     });
     return;
   }
 
-  try {
-    await processWebhookEvent(event.id);
-  } catch (error) {
-    const message = error instanceof Error ? error.message : 'Inline webhook processing failed';
-    logger.warn('Inline webhook processing failed — enqueueing for retry', {
-      correlationId: input.correlationId,
-      webhookEventId: event.id,
-      message,
-    });
-
+  if (isQueueInfrastructureConfigured()) {
     try {
       await enqueueWebhookIngest({
         webhookEventId: event.id,
         correlationId: input.correlationId,
+        attemptNumber: event.attemptCount,
       });
-    } catch (enqueueError) {
-      const enqueueMessage =
-        enqueueError instanceof Error ? enqueueError.message : 'Queue enqueue failed';
-      logger.error('Webhook processing and queue enqueue both failed', {
+      return;
+    } catch (error) {
+      logger.warn('Webhook queue unavailable; processing persisted event inline', {
         correlationId: input.correlationId,
         webhookEventId: event.id,
-        message: enqueueMessage,
+        error: error instanceof Error ? error.message : 'Queue enqueue failed',
       });
     }
   }
+
+  await processWebhookEvent(event.id);
 }

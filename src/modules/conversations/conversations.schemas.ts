@@ -56,6 +56,10 @@ export type ConversationThreadMessageDto = {
   type: string;
   status: string;
   bodyText: string | null;
+  contactName: string | null;
+  replyType: string | null;
+  replyPayload: string | null;
+  responseCategory: import('@prisma/client').CampaignResponseCategory | null;
   metaTemplateName: string | null;
   components: unknown;
   buttons: ConversationThreadButtonDto[];

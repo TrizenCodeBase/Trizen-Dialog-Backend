@@ -28,6 +28,7 @@ import type { CreatedOutboundMessageDto, OutboundTemplateMessageInput } from './
 import type { MetaSendTemplateComponent } from '../../infrastructure/meta';
 import logger from '../../infrastructure/logging/logger';
 import { assertMessagePhoneSameOrganization } from '../whatsapp/phoneTenantSafety';
+import { reconcileCampaignResponsesForOutboundMessage } from '../campaigns/campaignResponses.repository';
 
 /**
  * Repair staged components that were saved without IMAGE header / URL button
@@ -347,6 +348,16 @@ export async function sendOutboundMessage(messageId: string): Promise<void> {
     }
 
     const sent = await markMessageSent({ messageId, metaMessageId });
+    void reconcileCampaignResponsesForOutboundMessage({
+      organizationId: sent.organizationId,
+      phoneNumberId: context.phoneNumberId,
+      metaMessageId,
+    }).catch((error: unknown) => {
+      logger.error('Campaign response reconciliation after send failed', {
+        messageId,
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+    });
     logger.info('Outbound WhatsApp send accepted by Meta', {
       messageId,
       metaMessageId,

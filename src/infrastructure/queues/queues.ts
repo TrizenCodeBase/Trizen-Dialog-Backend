@@ -12,6 +12,7 @@ import logger from '../logging/logger';
 export type WebhookIngestJobData = {
   webhookEventId: string;
   correlationId?: string;
+  attemptNumber?: number;
 };
 
 let webhookIngestQueue: Queue<WebhookIngestJobData> | null = null;
@@ -42,7 +43,7 @@ export async function enqueueWebhookIngest(data: WebhookIngestJobData): Promise<
 
   await queue.add('webhook-ingest', data, {
     ...DEFAULT_JOB_OPTIONS,
-    jobId: data.webhookEventId,
+    jobId: `${data.webhookEventId}-${data.attemptNumber ?? 0}`,
   });
 }
 

@@ -109,19 +109,29 @@ export async function findWebhookEventById(webhookEventId: string): Promise<Webh
   });
 }
 
-export async function markWebhookEventProcessing(webhookEventId: string): Promise<void> {
+export async function markWebhookEventProcessing(webhookEventId: string): Promise<boolean> {
   const prisma = getPrismaClient();
   if (!prisma) {
     throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
   }
 
-  await prisma.webhookEvent.update({
-    where: { id: webhookEventId },
+  const staleBefore = new Date(Date.now() - 2 * 60 * 1000);
+  const result = await prisma.webhookEvent.updateMany({
+    where: {
+      id: webhookEventId,
+      OR: [
+        { status: 'RECEIVED' },
+        { status: 'FAILED' },
+        { status: 'PROCESSING', updatedAt: { lt: staleBefore } },
+      ],
+    },
     data: {
       status: 'PROCESSING',
       attemptCount: { increment: 1 },
+      errorMessage: null,
     },
   });
+  return result.count === 1;
 }
 
 export async function markWebhookEventProcessed(

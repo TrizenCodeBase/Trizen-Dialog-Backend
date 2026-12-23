@@ -736,6 +736,7 @@ export async function updatePhoneNumberFromQualityWebhook(input: {
 export async function findPhoneNumberWithOrganizationByMetaId(metaPhoneNumberId: string): Promise<{
   phoneNumberId: string;
   organizationId: string;
+  metaWabaId: string;
 } | null> {
   const prisma = getPrismaClient();
   if (!prisma) {
@@ -747,7 +748,7 @@ export async function findPhoneNumberWithOrganizationByMetaId(metaPhoneNumberId:
     select: {
       id: true,
       whatsAppAccount: {
-        select: { organizationId: true },
+        select: { organizationId: true, metaWabaId: true },
       },
     },
   });
@@ -759,5 +760,6 @@ export async function findPhoneNumberWithOrganizationByMetaId(metaPhoneNumberId:
   return {
     phoneNumberId: row.id,
     organizationId: row.whatsAppAccount.organizationId,
+    metaWabaId: row.whatsAppAccount.metaWabaId,
   };
 }

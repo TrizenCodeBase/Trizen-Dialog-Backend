@@ -12,6 +12,13 @@ import {
 import { applyTemplateWebhookStatus, mapTemplateWebhookEvent } from '../templates/template.orchestrator';
 import { mapMetaQualityRating } from '../whatsapp/whatsapp.meta';
 import {
+  associateCampaignResponse,
+  findCampaignResponseContext,
+  findConfiguredReplyCategory,
+  reconcileCampaignResponsesForOutboundMessage,
+} from '../campaigns/campaignResponses.repository';
+import { classifyInboundResponse } from './responseClassification';
+import {
   findPhoneNumberWithOrganizationByMetaId,
   updatePhoneNumberFromQualityWebhook,
 } from '../whatsapp/whatsapp.repository';
@@ -60,7 +67,10 @@ function mapInboundMessageType(messageType: string): MessageType {
 }
 
 export async function processWebhookEvent(webhookEventId: string): Promise<void> {
-  await markWebhookEventProcessing(webhookEventId);
+  const claimed = await markWebhookEventProcessing(webhookEventId);
+  if (!claimed) {
+    return;
+  }
 
   const event = await requireWebhookEventById(webhookEventId);
   let linkedCorrelationId = event.correlationId;
@@ -75,12 +85,37 @@ export async function processWebhookEvent(webhookEventId: string): Promise<void>
         continue;
       }
 
+      if (!statusUpdate.metaPhoneNumberId) {
+        logger.warn('Message status webhook missing phone number ownership metadata', {
+          webhookEventId,
+          metaMessageId: statusUpdate.id,
+        });
+        continue;
+      }
+
+      const statusPhone = await findPhoneNumberWithOrganizationByMetaId(
+        statusUpdate.metaPhoneNumberId,
+      );
+      if (
+        !statusPhone ||
+        statusPhone.organizationId !== organizationId ||
+        statusPhone.metaWabaId !== event.metaWabaId
+      ) {
+        logger.warn('Message status webhook sender ownership mismatch', {
+          webhookEventId,
+          metaMessageId: statusUpdate.id,
+          metaPhoneNumberId: statusUpdate.metaPhoneNumberId,
+        });
+        continue;
+      }
+
       const timestampSeconds = statusUpdate.timestamp
         ? Number.parseInt(statusUpdate.timestamp, 10)
         : undefined;
 
       const result = await updateMessageFromStatusWebhook({
         metaMessageId: statusUpdate.id,
+        expectedPhoneNumberId: statusPhone.phoneNumberId,
         status: mappedStatus,
         timestampSeconds: Number.isFinite(timestampSeconds) ? timestampSeconds : undefined,
         errorCode: statusUpdate.errorCode,
@@ -95,6 +130,12 @@ export async function processWebhookEvent(webhookEventId: string): Promise<void>
           timestamp: statusUpdate.timestamp,
           recipient_id: statusUpdate.recipientId,
         },
+      });
+
+      await reconcileCampaignResponsesForOutboundMessage({
+        organizationId: statusPhone.organizationId,
+        phoneNumberId: statusPhone.phoneNumberId,
+        metaMessageId: statusUpdate.id,
       });
 
       if (result?.correlationId) {
@@ -122,8 +163,39 @@ export async function processWebhookEvent(webhookEventId: string): Promise<void>
         });
         continue;
       }
+      if (phone.organizationId !== organizationId || phone.metaWabaId !== event.metaWabaId) {
+        logger.warn('Inbound message webhook sender ownership mismatch', {
+          webhookEventId,
+          metaPhoneNumberId: inbound.metaPhoneNumberId,
+          metaMessageId: inbound.metaMessageId,
+        });
+        continue;
+      }
 
       const inboundMessageType = mapInboundMessageType(inbound.messageType);
+      const timestampSeconds = inbound.timestamp
+        ? Number.parseInt(inbound.timestamp, 10)
+        : Number.NaN;
+      const occurredAt = Number.isFinite(timestampSeconds)
+        ? new Date(timestampSeconds * 1000)
+        : new Date();
+      const context = await findCampaignResponseContext({
+        organizationId: phone.organizationId,
+        phoneNumberId: phone.phoneNumberId,
+        customerPhone: inbound.customerPhone,
+        contextMetaMessageId: inbound.contextMetaMessageId,
+      });
+      const configuredCategory = await findConfiguredReplyCategory({
+        organizationId: phone.organizationId,
+        context,
+        payload: inbound.replyPayload,
+      });
+      const responseCategory = classifyInboundResponse({
+        payload: inbound.replyPayload,
+        buttonText: inbound.replyTitle,
+        bodyText: inbound.bodyText,
+        configuredCategory,
+      });
 
       const created = await createInboundMessageFromWebhook({
         organizationId: phone.organizationId,
@@ -132,7 +204,21 @@ export async function processWebhookEvent(webhookEventId: string): Promise<void>
         customerPhone: inbound.customerPhone,
         messageType: inboundMessageType,
         bodyText: inbound.bodyText,
+        contactName: inbound.customerName,
+        contextMetaMessageId: inbound.contextMetaMessageId,
+        replyType: inbound.replyType,
+        replyPayload: inbound.replyPayload,
+        responseCategory,
+        occurredAt,
         rawPayload: inbound.rawPayload,
+      });
+
+      await associateCampaignResponse({
+        inboundMessageId: created.messageId,
+        organizationId: phone.organizationId,
+        phoneNumberId: phone.phoneNumberId,
+        customerPhone: created.normalizedCustomerPhone,
+        contextMetaMessageId: inbound.contextMetaMessageId,
       });
 
       // Only touch the conversation aggregate on a genuinely new message — a Meta webhook
@@ -142,7 +228,7 @@ export async function processWebhookEvent(webhookEventId: string): Promise<void>
           organizationId: phone.organizationId,
           phoneNumberId: phone.phoneNumberId,
           contactPhone: created.normalizedCustomerPhone,
-          occurredAt: new Date(),
+          occurredAt,
           preview: buildMessagePreview({
             type: inboundMessageType,
             bodyText: inbound.bodyText,
@@ -152,6 +238,20 @@ export async function processWebhookEvent(webhookEventId: string): Promise<void>
     }
 
     for (const qualityUpdate of extractPhoneQualityUpdates(payload)) {
+      const qualityPhone = await findPhoneNumberWithOrganizationByMetaId(
+        qualityUpdate.metaPhoneNumberId,
+      );
+      if (
+        !qualityPhone ||
+        qualityPhone.organizationId !== organizationId ||
+        qualityPhone.metaWabaId !== event.metaWabaId
+      ) {
+        logger.warn('Phone quality webhook ownership mismatch', {
+          webhookEventId,
+          metaPhoneNumberId: qualityUpdate.metaPhoneNumberId,
+        });
+        continue;
+      }
       await updatePhoneNumberFromQualityWebhook({
         metaPhoneNumberId: qualityUpdate.metaPhoneNumberId,
         qualityRating: qualityUpdate.qualityRating
@@ -195,12 +295,12 @@ export async function processWebhookEvent(webhookEventId: string): Promise<void>
       eventType: event.eventType,
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : 'Webhook processing failed';
-    await markWebhookEventFailed(webhookEventId, message);
+    const errorType = error instanceof Error ? error.name : 'UnknownError';
+    await markWebhookEventFailed(webhookEventId, errorType);
     logger.error('Webhook event processing failed', {
       webhookEventId,
       correlationId: event.correlationId,
-      message,
+      errorType,
     });
     throw error;
   }
