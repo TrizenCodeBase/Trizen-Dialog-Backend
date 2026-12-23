@@ -4,6 +4,7 @@ import { enqueueWebhookIngest } from '../../infrastructure/queues/queues';
 import { isQueueInfrastructureConfigured } from '../../infrastructure/queues/connection';
 import logger from '../../infrastructure/logging/logger';
 import {
+  ForbiddenError,
   UnauthorizedError,
   ValidationError,
 } from '../../shared/errors/AppError';
@@ -28,28 +29,107 @@ export type MetaWebhookVerifyQuery = {
   challenge?: string;
 };
 
+export type MetaWebhookVerificationOptions = {
+  correlationId?: string;
+  accountTokenMatches?: (token: string) => Promise<boolean>;
+};
+
+function logWebhookVerification(input: {
+  correlationId?: string;
+  modeValid: boolean;
+  globalVerifyTokenConfigured: boolean;
+  receivedTokenPresent: boolean;
+  challengePresent: boolean;
+  globalTokenMatched: boolean;
+  accountTokenMatched: boolean;
+  verificationSuccessful: boolean;
+  reason: string;
+}): void {
+  const { correlationId, ...diagnostics } = input;
+  const metadata = {
+    correlationId,
+    webhookVerificationRequested: true,
+    ...diagnostics,
+  };
+  if (input.verificationSuccessful) {
+    logger.info('Meta webhook verification succeeded', metadata);
+  } else {
+    logger.warn('Meta webhook verification rejected', metadata);
+  }
+}
+
 export async function verifyMetaWebhookSubscription(
   query: MetaWebhookVerifyQuery,
+  options: MetaWebhookVerificationOptions = {},
 ): Promise<string> {
-  const mode = query.mode;
-  const token = query.token;
+  const mode = query.mode?.trim() ?? '';
+  const receivedToken = query.token ?? '';
+  const token = receivedToken.trim();
   const challenge = query.challenge;
+  const envToken = validateEnv().META_WEBHOOK_VERIFY_TOKEN?.trim() ?? '';
+  const diagnostics = {
+    correlationId: options.correlationId,
+    modeValid: mode === 'subscribe',
+    globalVerifyTokenConfigured: envToken.length > 0,
+    receivedTokenPresent: token.length > 0,
+    challengePresent: typeof challenge === 'string' && challenge.trim().length > 0,
+    globalTokenMatched: false,
+    accountTokenMatched: false,
+    verificationSuccessful: false,
+  };
 
-  if (mode !== 'subscribe' || !token || !challenge) {
-    throw new ValidationError('Invalid webhook verification request');
+  const reject = (reason: string): never => {
+    logWebhookVerification({ ...diagnostics, verificationSuccessful: false, reason });
+    throw new ForbiddenError('Webhook verification failed', 'WEBHOOK_VERIFY_FAILED');
+  };
+
+  if (!diagnostics.modeValid) {
+    return reject('INVALID_MODE');
+  }
+  if (!diagnostics.receivedTokenPresent) {
+    return reject('MISSING_VERIFY_TOKEN');
+  }
+  if (!diagnostics.challengePresent || typeof challenge !== 'string') {
+    return reject('MISSING_CHALLENGE');
   }
 
-  const envToken = validateEnv().META_WEBHOOK_VERIFY_TOKEN;
-  if (envToken && token === envToken) {
+  diagnostics.globalTokenMatched =
+    diagnostics.globalVerifyTokenConfigured && token === envToken;
+  if (diagnostics.globalTokenMatched) {
+    logWebhookVerification({
+      ...diagnostics,
+      verificationSuccessful: true,
+      reason: 'GLOBAL_TOKEN_MATCH',
+    });
     return challenge;
   }
 
-  const accountMatches = await findWhatsAppAccountByWebhookVerifyToken(token);
-  if (accountMatches) {
+  const accountTokenMatches =
+    options.accountTokenMatches ?? findWhatsAppAccountByWebhookVerifyToken;
+  try {
+    diagnostics.accountTokenMatched = await accountTokenMatches(receivedToken);
+    if (!diagnostics.accountTokenMatched && receivedToken !== token) {
+      diagnostics.accountTokenMatched = await accountTokenMatches(token);
+    }
+  } catch {
+    logWebhookVerification({
+      ...diagnostics,
+      verificationSuccessful: false,
+      reason: 'ACCOUNT_TOKEN_LOOKUP_FAILED',
+    });
+    throw new Error('Webhook verification could not be completed');
+  }
+
+  if (diagnostics.accountTokenMatched) {
+    logWebhookVerification({
+      ...diagnostics,
+      verificationSuccessful: true,
+      reason: 'ACCOUNT_TOKEN_MATCH',
+    });
     return challenge;
   }
 
-  throw new UnauthorizedError('Webhook verification failed', 'WEBHOOK_VERIFY_FAILED');
+  return reject('TOKEN_MISMATCH');
 }
 
 export async function ingestMetaWebhook(input: {

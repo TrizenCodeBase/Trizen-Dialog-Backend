@@ -1,7 +1,12 @@
 import { Prisma } from '@prisma/client';
 import { getPrismaClient } from '../../infrastructure/prisma/client';
 import { InternalServerError, NotFoundError } from '../../shared/errors/AppError';
-import type { WebhookEventDto, WebhookEventStatus, WebhookEventType } from './webhooks.schemas';
+import type {
+  WebhookDiagnosticsQuery,
+  WebhookEventDto,
+  WebhookEventStatus,
+  WebhookEventType,
+} from './webhooks.schemas';
 
 type WebhookRow = {
   id: string;
@@ -179,4 +184,117 @@ export async function requireWebhookEventById(webhookEventId: string): Promise<W
     throw new NotFoundError('Webhook event not found', 'WEBHOOK_EVENT_NOT_FOUND');
   }
   return event;
+}
+
+export async function getWebhookDiagnostics(
+  organizationId: string,
+  query: WebhookDiagnosticsQuery,
+): Promise<{
+  since: string;
+  hours: number;
+  webhookEvents: {
+    total: number;
+    byTypeAndStatus: { eventType: WebhookEventType; status: WebhookEventStatus; count: number }[];
+    latest: {
+      eventType: WebhookEventType;
+      status: WebhookEventStatus;
+      receivedAt: string;
+      processedAt: string | null;
+      hasError: boolean;
+    } | null;
+  };
+  inboundMessages: {
+    total: number;
+    latestAt: string | null;
+    recent: {
+      type: string;
+      occurredAt: string;
+      category: string | null;
+      hasContext: boolean;
+    }[];
+  };
+}> {
+  const prisma = getPrismaClient();
+  if (!prisma) {
+    throw new InternalServerError('Database not configured', 'DATABASE_NOT_CONFIGURED');
+  }
+
+  const sinceDate = new Date(Date.now() - query.hours * 60 * 60 * 1000);
+  const since = sinceDate.toISOString();
+  const phoneDigits = query.phone?.replace(/\D/g, '');
+  const inboundWhere = {
+    organizationId,
+    direction: 'INBOUND' as const,
+    occurredAt: { gte: sinceDate },
+    ...(phoneDigits ? { recipientPhone: { contains: phoneDigits } } : {}),
+  };
+  const webhookWhere = {
+    organizationId,
+    receivedAt: { gte: sinceDate },
+  };
+
+  const [webhookGroups, webhookTotal, latestWebhook, inboundTotal, recentInbound] =
+    await Promise.all([
+      prisma.webhookEvent.groupBy({
+        by: ['eventType', 'status'],
+        where: webhookWhere,
+        _count: { _all: true },
+      }),
+      prisma.webhookEvent.count({ where: webhookWhere }),
+      prisma.webhookEvent.findFirst({
+        where: webhookWhere,
+        orderBy: { receivedAt: 'desc' },
+        select: {
+          eventType: true,
+          status: true,
+          receivedAt: true,
+          processedAt: true,
+          errorMessage: true,
+        },
+      }),
+      prisma.message.count({ where: inboundWhere }),
+      prisma.message.findMany({
+        where: inboundWhere,
+        orderBy: { occurredAt: 'desc' },
+        take: 5,
+        select: {
+          type: true,
+          occurredAt: true,
+          responseCategory: true,
+          contextMetaMessageId: true,
+        },
+      }),
+    ]);
+
+  return {
+    since,
+    hours: query.hours,
+    webhookEvents: {
+      total: webhookTotal,
+      byTypeAndStatus: webhookGroups.map((row) => ({
+        eventType: row.eventType,
+        status: row.status,
+        count: row._count._all,
+      })),
+      latest: latestWebhook
+        ? {
+            eventType: latestWebhook.eventType,
+            status: latestWebhook.status,
+            receivedAt: latestWebhook.receivedAt.toISOString(),
+            processedAt: latestWebhook.processedAt?.toISOString() ?? null,
+            hasError: Boolean(latestWebhook.errorMessage),
+          }
+        : null,
+    },
+    inboundMessages: {
+      total: inboundTotal,
+      latestAt: recentInbound[0]?.occurredAt.toISOString() ?? null,
+      recent: recentInbound.map((message) => ({
+        type: message.type,
+        occurredAt: message.occurredAt.toISOString(),
+        category: message.responseCategory,
+        hasContext: Boolean(message.contextMetaMessageId),
+      })),
+    },
+  };
 }

@@ -1,4 +1,4 @@
-import express, { Application } from 'express';
+import express, { Application, Request } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
@@ -10,6 +10,17 @@ import { requestLogger } from './middleware/requestLogger';
 import { createV1Router } from './api/v1';
 import { createMetaWebhookRouter } from './modules/webhooks';
 import logger from './infrastructure/logging/logger';
+
+function isMetaWebhookVerificationRequest(req: Request): boolean {
+  if (req.method !== 'GET') {
+    return false;
+  }
+  const requestPath = req.path.replace(/\/+$/, '');
+  return (
+    requestPath === '/api/meta/whatsapp/webhook' ||
+    requestPath === '/api/v1/webhooks/meta'
+  );
+}
 
 export function createApp(): Application {
   const env = validateEnv();
@@ -33,10 +44,11 @@ export function createApp(): Application {
   app.use(compression());
 
   if (env.NODE_ENV !== 'production') {
-    app.use(morgan('dev'));
+    app.use(morgan('dev', { skip: isMetaWebhookVerificationRequest }));
   } else {
     app.use(
       morgan('combined', {
+        skip: isMetaWebhookVerificationRequest,
         stream: {
           write: (message: string) => logger.info(message.trim()),
         },

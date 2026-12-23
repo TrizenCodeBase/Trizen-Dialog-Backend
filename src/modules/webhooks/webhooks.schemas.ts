@@ -1,3 +1,17 @@
+import { z } from 'zod';
+
+export const webhookDiagnosticsQuerySchema = z.object({
+  hours: z.coerce.number().int().min(1).max(168).default(24),
+  phone: z
+    .string()
+    .trim()
+    .regex(/^[+\d\s().-]{4,20}$/)
+    .refine((value) => value.replace(/\D/g, '').length >= 4)
+    .optional(),
+});
+
+export type WebhookDiagnosticsQuery = z.infer<typeof webhookDiagnosticsQuerySchema>;
+
 export type WebhookEventType =
   | 'MESSAGES'
   | 'MESSAGE_TEMPLATE_STATUS_UPDATE'

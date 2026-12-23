@@ -13,12 +13,13 @@ export function requestLogger(req: Request, res: Response, next: NextFunction): 
   res.setHeader(CORRELATION_HEADER, correlationId);
 
   const startedAt = Date.now();
+  const requestPath = req.path;
 
   res.on('finish', () => {
     logger.info('HTTP request', {
       correlationId,
       method: req.method,
-      path: req.originalUrl,
+      path: requestPath,
       statusCode: res.statusCode,
       durationMs: Date.now() - startedAt,
     });
