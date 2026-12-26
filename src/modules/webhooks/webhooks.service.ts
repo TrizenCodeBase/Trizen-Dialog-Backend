@@ -51,6 +51,20 @@ function logWebhookVerification(input: {
     webhookVerificationRequested: true,
     ...diagnostics,
   };
+  console.info(
+    '[META_WEBHOOK_VERIFICATION_RESULT]',
+    JSON.stringify({
+      marker: '[META_WEBHOOK_VERIFICATION_RESULT]',
+      modeValid: input.modeValid,
+      globalVerifyTokenConfigured: input.globalVerifyTokenConfigured,
+      receivedTokenPresent: input.receivedTokenPresent,
+      challengePresent: input.challengePresent,
+      globalTokenMatched: input.globalTokenMatched,
+      accountTokenMatched: input.accountTokenMatched,
+      verificationSuccessful: input.verificationSuccessful,
+      reason: input.reason,
+    }),
+  );
   if (input.verificationSuccessful) {
     logger.info('Meta webhook verification succeeded', metadata);
   } else {
@@ -62,11 +76,31 @@ export async function verifyMetaWebhookSubscription(
   query: MetaWebhookVerifyQuery,
   options: MetaWebhookVerificationOptions = {},
 ): Promise<string> {
+  console.info(
+    '[META_WEBHOOK_SERVICE_REACHED]',
+    JSON.stringify({
+      marker: '[META_WEBHOOK_SERVICE_REACHED]',
+      modePresent: typeof query.mode === 'string',
+      verifyTokenPresent: typeof query.token === 'string',
+      challengePresent: typeof query.challenge === 'string',
+    }),
+  );
+
   const mode = query.mode?.trim() ?? '';
   const receivedToken = query.token ?? '';
   const token = receivedToken.trim();
   const challenge = query.challenge;
+  const processEnvToken = process.env.META_WEBHOOK_VERIFY_TOKEN?.trim() ?? '';
   const envToken = validateEnv().META_WEBHOOK_VERIFY_TOKEN?.trim() ?? '';
+  console.info(
+    '[META_WEBHOOK_ENV_CHECK]',
+    JSON.stringify({
+      marker: '[META_WEBHOOK_ENV_CHECK]',
+      processEnvTokenConfigured: processEnvToken.length > 0,
+      validatedEnvTokenConfigured: envToken.length > 0,
+      processAndValidatedTokensMatch: processEnvToken === envToken,
+    }),
+  );
   const diagnostics = {
     correlationId: options.correlationId,
     modeValid: mode === 'subscribe',
@@ -77,6 +111,17 @@ export async function verifyMetaWebhookSubscription(
     accountTokenMatched: false,
     verificationSuccessful: false,
   };
+
+  diagnostics.globalTokenMatched =
+    diagnostics.globalVerifyTokenConfigured && token === envToken;
+  console.info(
+    '[META_WEBHOOK_TOKEN_MATCH]',
+    JSON.stringify({
+      marker: '[META_WEBHOOK_TOKEN_MATCH]',
+      globalTokenMatched: diagnostics.globalTokenMatched,
+      accountTokenMatched: false,
+    }),
+  );
 
   const reject = (reason: string): never => {
     logWebhookVerification({ ...diagnostics, verificationSuccessful: false, reason });
@@ -93,8 +138,6 @@ export async function verifyMetaWebhookSubscription(
     return reject('MISSING_CHALLENGE');
   }
 
-  diagnostics.globalTokenMatched =
-    diagnostics.globalVerifyTokenConfigured && token === envToken;
   if (diagnostics.globalTokenMatched) {
     logWebhookVerification({
       ...diagnostics,
@@ -112,6 +155,14 @@ export async function verifyMetaWebhookSubscription(
       diagnostics.accountTokenMatched = await accountTokenMatches(token);
     }
   } catch {
+    console.info(
+      '[META_WEBHOOK_TOKEN_MATCH]',
+      JSON.stringify({
+        marker: '[META_WEBHOOK_TOKEN_MATCH]',
+        globalTokenMatched: diagnostics.globalTokenMatched,
+        accountTokenMatched: false,
+      }),
+    );
     logWebhookVerification({
       ...diagnostics,
       verificationSuccessful: false,
@@ -120,6 +171,14 @@ export async function verifyMetaWebhookSubscription(
     throw new Error('Webhook verification could not be completed');
   }
 
+  console.info(
+    '[META_WEBHOOK_TOKEN_MATCH]',
+    JSON.stringify({
+      marker: '[META_WEBHOOK_TOKEN_MATCH]',
+      globalTokenMatched: diagnostics.globalTokenMatched,
+      accountTokenMatched: diagnostics.accountTokenMatched,
+    }),
+  );
   if (diagnostics.accountTokenMatched) {
     logWebhookVerification({
       ...diagnostics,

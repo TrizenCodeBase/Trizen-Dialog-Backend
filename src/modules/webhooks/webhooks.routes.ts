@@ -12,6 +12,21 @@ import { webhookDiagnosticsQuerySchema } from './webhooks.schemas';
 export function createMetaWebhookRouter(): Router {
   const router = Router();
 
+  router.use((req, _res, next) => {
+    if (req.path === '/' || req.path === '') {
+      console.info(
+        '[META_WEBHOOK_ROUTE_REACHED]',
+        JSON.stringify({
+          marker: '[META_WEBHOOK_ROUTE_REACHED]',
+          method: req.method,
+          path: req.baseUrl,
+          timestamp: new Date().toISOString(),
+        }),
+      );
+    }
+    next();
+  });
+
   router.get(
     '/diagnostics',
     jwtAuth,

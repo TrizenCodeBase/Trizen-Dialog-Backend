@@ -11,20 +11,61 @@ import { createV1Router } from './api/v1';
 import { createMetaWebhookRouter } from './modules/webhooks';
 import logger from './infrastructure/logging/logger';
 
-function isMetaWebhookVerificationRequest(req: Request): boolean {
-  if (req.method !== 'GET') {
-    return false;
+function getMetaWebhookRequestPath(req: Request): string | null {
+  const requestPath = req.path.replace(/\/+$/, '') || '/';
+  if (
+    requestPath === '/api/v1/webhooks/meta' ||
+    requestPath === '/api/meta/whatsapp/webhook'
+  ) {
+    return requestPath;
   }
-  const requestPath = req.path.replace(/\/+$/, '');
-  return (
-    requestPath === '/api/meta/whatsapp/webhook' ||
-    requestPath === '/api/v1/webhooks/meta'
-  );
+  return null;
+}
+
+function isMetaWebhookVerificationRequest(req: Request): boolean {
+  return req.method === 'GET' && getMetaWebhookRequestPath(req) !== null;
 }
 
 export function createApp(): Application {
   const env = validateEnv();
   const app = express();
+
+  app.use((req, res, next) => {
+    const requestPath = getMetaWebhookRequestPath(req);
+    if (!requestPath) {
+      next();
+      return;
+    }
+
+    const query = new URLSearchParams(req.url.split('?')[1] ?? '');
+    const entry = {
+      marker: '[META_WEBHOOK_ENTRY_V1]',
+      method: req.method,
+      path: requestPath,
+      timestamp: new Date().toISOString(),
+      verifyTokenEnvironmentConfigured: Boolean(
+        process.env.META_WEBHOOK_VERIFY_TOKEN?.trim(),
+      ),
+      modeParameterPresent: query.has('hub.mode'),
+      verifyTokenParameterPresent: query.has('hub.verify_token'),
+      challengeParameterPresent: query.has('hub.challenge'),
+    };
+    console.info('[META_WEBHOOK_ENTRY_V1]', JSON.stringify(entry));
+
+    res.once('finish', () => {
+      console.info(
+        '[META_WEBHOOK_EXIT_V1]',
+        JSON.stringify({
+          marker: '[META_WEBHOOK_EXIT_V1]',
+          statusCode: res.statusCode,
+          path: requestPath,
+          correlationId: req.correlationId ?? null,
+        }),
+      );
+    });
+
+    next();
+  });
 
   app.use(helmet());
   app.use(cors(createCorsOptions(env)));
@@ -38,6 +79,22 @@ export function createApp(): Application {
 
   app.use('/api/meta/whatsapp/webhook', ...metaWebhookMiddleware);
   app.use('/api/v1/webhooks/meta', ...metaWebhookMiddleware);
+
+  const processVerifyToken = process.env.META_WEBHOOK_VERIFY_TOKEN?.trim() ?? '';
+  const validatedVerifyToken = env.META_WEBHOOK_VERIFY_TOKEN?.trim() ?? '';
+  console.info(
+    '[META_WEBHOOK_DEBUG_BUILD_V1]',
+    JSON.stringify({
+      marker: '[META_WEBHOOK_DEBUG_BUILD_V1]',
+      processVerifyTokenConfigured: processVerifyToken.length > 0,
+      validatedVerifyTokenConfigured: validatedVerifyToken.length > 0,
+      processAndValidatedVerifyTokensMatch: processVerifyToken === validatedVerifyToken,
+      callbackUrlConfigured: Boolean(env.META_WEBHOOK_CALLBACK_URL?.trim()),
+      nodeEnv: env.NODE_ENV,
+      v1WebhookRouteRegistered: true,
+      legacyWebhookRouteRegistered: true,
+    }),
+  );
 
   app.use(express.json({ limit: '2mb' }));
   app.use(express.urlencoded({ extended: true, limit: '2mb' }));

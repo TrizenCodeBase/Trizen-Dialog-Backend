@@ -19,6 +19,16 @@ export async function metaWebhookDiagnosticsHandler(req: Request, res: Response)
 }
 
 export async function metaWebhookVerifyHandler(req: Request, res: Response): Promise<void> {
+  console.info(
+    '[META_WEBHOOK_HANDLER_REACHED]',
+    JSON.stringify({
+      marker: '[META_WEBHOOK_HANDLER_REACHED]',
+      modeParameterPresent: typeof req.query['hub.mode'] === 'string',
+      verifyTokenParameterPresent: typeof req.query['hub.verify_token'] === 'string',
+      challengeParameterPresent: typeof req.query['hub.challenge'] === 'string',
+    }),
+  );
+
   try {
     const challenge = await verifyMetaWebhookSubscription({
       mode: typeof req.query['hub.mode'] === 'string' ? req.query['hub.mode'] : undefined,
